@@ -227,7 +227,7 @@
       <label class="fld"><span>DSV product code</span><input id="cfg-dsvprod" placeholder="CMG"/></label>
       <label class="chk" style="align-self:center"><input type="checkbox" id="cfg-autobook"> Submit DSV as final booking (unchecked = draft in myDSV)</label>
     </div>
-    <label class="fld"><span>Deco Coat label email — defaults to wietzehoppe@decocoat.nl</span><input id="cfg-decoemail" placeholder="wietzehoppe@decocoat.nl"/></label>
+    <label class="fld"><span>Deco Coat label email — defaults to FTN@decocoat.nl</span><input id="cfg-decoemail" placeholder="FTN@decocoat.nl"/></label>
     <label class="fld"><span>Copy label email to (cc) — defaults to massimiliano@ahooga.bike</span><input id="cfg-labelcc" placeholder="massimiliano@ahooga.bike"/></label>
     <button class="btn btn-ghost btn-sm" onclick="saveSettings()">Save settings</button>
     <span class="hint" id="save-state" style="margin-left:8px"></span>
@@ -377,6 +377,28 @@ async function vvLoad(){
   ]);
   STATUS = Array.isArray(s)?s:[];
   CONFIG = {}; if(Array.isArray(c)) c.forEach(r=>{ if(r&&r.so) CONFIG[r.so]=r; });
+  await loadDecoPOs();
+}
+/* Dec 2026: the Deco Coat PO comes straight from Odoo (lines "SO# Sxxxxx" on non-cancelled Deco Coat POs,
+   newest first). The registry's decoPO could hold the Okazi PO, so it is only a fallback now. */
+let DECO_PO = {};
+/* Deco Coat contact changed Dec 2026: an old saved Wietze address is replaced by FTN@ */
+function decoEmailSetting(){ const v=(SET.decoEmail!==undefined?String(SET.decoEmail):'FTN@decocoat.nl'); return /wietze/i.test(v)?'FTN@decocoat.nl':v; }
+async function loadDecoPOs(){
+  try{
+    const lines = await odoo('purchase.order.line','search_read',
+      [[['order_id.partner_id','in',[36210,42229]],['order_id.state','!=','cancel'],['product_qty','>',0]]],
+      {fields:['order_id','name'], limit:2000, order:'id desc'});
+    const m = {};
+    for(const l of (lines||[])){
+      if(/^\s*CANCELLED/i.test(l.name||'')) continue;
+      const po = Array.isArray(l.order_id) ? l.order_id[1] : ''; if(!po) continue;
+      for(const sm of (String(l.name||'').toUpperCase().match(/SO#\s*S\d+/g) || [])){
+        const k = sm.replace(/^SO#\s*/,'').replace(/\s+/g,''); if(!m[k]) m[k] = po;
+      }
+    }
+    DECO_PO = m;
+  }catch(e){ console.warn('Deco Coat PO lookup failed:', e&&e.message); }
 }
 async function vvPost(payload){
   const r=await fetch(VV_WORKER,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({type:'status',by:'Handover'},payload))});
@@ -414,7 +436,7 @@ function colourLine(label,d){ if(!d||!d.name) return ''; const bits=[d.name+(d.f
   return `<div class="cnames"><span class="cl">${label}</span> ${bits.join(' · ')}</div>`; }
 function namesHtml(so){ const c=CONFIG[so]; if(!c) return ''; let h=colourLine('Main',c.main)+colourLine('Rear',c.rear);
   if(c.hasText) h+=`<div class="cnames"><span class="cl">Text</span> <b style="color:var(--accent)">yes</b></div>`; return h; }
-function poHtml(so){ const c=CONFIG[so]; if(!c||!c.decoPO) return ''; return `<div class="pobadge">PO&nbsp;·&nbsp;<b>${esc(c.decoPO)}</b></div>`; }
+function poHtml(so){ const po=DECO_PO[so]||(CONFIG[so]&&CONFIG[so].decoPO)||''; if(!po) return ''; return `<div class="pobadge" title="Deco Coat painting PO (from Odoo)">PO&nbsp;·&nbsp;<b>${esc(po)}</b></div>`; }
 
 /* ── per-frame model-year choice (persisted per SO) ── */
 function myKey(so){ return 'cch_my_'+so; }
@@ -655,7 +677,7 @@ async function checkWaitshipNotify(){
 }
 
 async function emailLabelToDecoCoat(bk, sos){
-  let to=(SET.decoEmail!==undefined?SET.decoEmail:'wietzehoppe@decocoat.nl').trim();
+  let to=decoEmailSetting().trim();
   if(!to && SET.pickupPartnerId){ try{ const pa=await partnerAddr(SET.pickupPartnerId); to=pa.email||''; }catch(e){} }
   const cc=[(SET.labelCc!==undefined?SET.labelCc:'massimiliano@ahooga.bike'), 'felix@ahooga.bike'].map(s=>String(s||'').trim()).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(',');
   if(!to && !cc) return { ok:false };
@@ -726,7 +748,7 @@ async function runStep(so,key,chained){
 window.processFrame=processFrame; window.runStep=runStep; window.setMY=setMY;
 
 /* ── resolve products / frame info for an SO ── */
-function frameRec(so){ return STATUS.find(r=>r.so===so)||{}; }
+function frameRec(so){ const r=STATUS.find(r=>r.so===so)||{}; return /^P0\d{4,}$/i.test(r.frameId||'') ? Object.assign({},r,{frameId:''}) : r; }   // Dec 2026: ignore PO numbers scanned as frame ID
 async function productByCode(code){
   const recs=await odoo('product.product','search_read',[[['default_code','=',code]]],{fields:['id','name','default_code','tracking','uom_id'],limit:1});
   if(!recs||!recs.length) throw new Error('Product '+code+' not found in Odoo (default_code).');
@@ -820,7 +842,7 @@ function fillSettingsForm(){
   $('cfg-user').value = SET.user||'';
   $('cfg-dsvprod').value = SET.dsvProductCode||'CMG';
   $('cfg-autobook').checked = !!SET.autobook;
-  $('cfg-decoemail').value = (SET.decoEmail!==undefined?SET.decoEmail:'wietzehoppe@decocoat.nl');
+  $('cfg-decoemail').value = decoEmailSetting();
   $('cfg-labelcc').value = (SET.labelCc!==undefined?SET.labelCc:'massimiliano@ahooga.bike');
   const pk=SET.pickup||{}, cn=SET.consignee||{};
   $('pk-name').value=pk.name||''; $('pk-street').value=pk.street||''; $('pk-zip').value=pk.zip||''; $('pk-city').value=pk.city||''; $('pk-cc').value=pk.cc||''; $('pk-phone').value=pk.phone||'';

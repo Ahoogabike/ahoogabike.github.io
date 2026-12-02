@@ -311,6 +311,13 @@ function poHtml(so){
   const c=configBySO[so]; if(!c || !c.decoPO) return '';
   return `<div class="pobadge">PO&nbsp;·&nbsp;<b>${c.decoPO}</b></div>`;
 }
+/* Dec 2026: a PO number (e.g. P01738 on the frame box) is not a frame ID */
+function isPONumber(v){ return /^P0\d{4,}$/i.test(String(v||'').trim()); }
+function wrongScan(v){
+  showMsg('\u26a0 Verkeerde barcode: '+v+' is een inkoopordernummer (PO), geen frame-ID. Scan de barcode op het FRAME zelf (niet het label op de doos).','err');
+  $('cam-hint').textContent='Verkeerde barcode \u2014 dat is het PO-nummer op de doos. Scan de barcode op het frame zelf.';
+  try{ navigator.vibrate && navigator.vibrate([200,100,200]); }catch(e){}
+}
 function showMsg(t,k){ const m=$('msg'); m.textContent=t; m.className='msg '+k; if(k==='ok') setTimeout(()=>{m.className='msg';},3500); }
 function flash(){ try{ navigator.vibrate && navigator.vibrate(50);}catch(e){} }
 function ago(ts){ if(!ts) return ''; const d=Date.now()-Date.parse(ts); const m=Math.round(d/60000);
@@ -430,6 +437,7 @@ function onDetected(text){
   if(looksLikeSO(raw) && !st.so){ st.so=cleanSO(raw); flash(); renderScan();
     $('cam-hint').textContent = frameForSO(st.so) ? 'Order set — frame already linked. Scan a location or tap a stage.' : 'Order set. Scan the frame barcode, then a location.'; return; }
   const v=cleanFrame(raw);
+  if(isPONumber(v)){ wrongScan(v); return; }   // Dec 2026: box PO label was being saved as frame ID
   if(v && v!==st.so){ st.frameId=v; flash(); renderScan(); $('cam-hint').textContent='Frame ID set. Scan a location or tap a stage.'; return; }
 }
 async function startCam(){
@@ -472,7 +480,7 @@ $('scan-btn').onclick = ()=>{ st.scanning?stopCam():startCam(); };
 $('manual-btn').onclick = ()=>{ st.manual=!st.manual; $('so-val').style.display=st.manual?'none':'block'; $('so-in').style.display=st.manual?'block':'none'; if(st.manual){stopCam();$('so-in').value=st.so;} };
 $('manualf-btn').onclick = ()=>{ st.manualf=!st.manualf; $('frame-val').style.display=st.manualf?'none':'block'; $('frame-in').style.display=st.manualf?'block':'none'; if(st.manualf){stopCam();$('frame-in').value=st.frameId;} };
 $('so-in').oninput = e=>{ st.so=cleanSO(e.target.value); renderScan(); };
-$('frame-in').oninput = e=>{ st.frameId=cleanFrame(e.target.value); renderScan(); };
+$('frame-in').oninput = e=>{ const v=cleanFrame(e.target.value); if(isPONumber(v)){ st.frameId=''; wrongScan(v); } else { st.frameId=v; if($('msg').className.indexOf('err')>=0) $('msg').className='msg'; } renderScan(); };
 $('reset-btn').onclick = ()=>{ stopCam(); st.so='';st.frameId='';st.stage=''; $('so-in').value='';$('frame-in').value=''; $('msg').className='msg'; renderScan(); };
 $('submit-btn').onclick = async ()=>{
   if(!WORKER_URL){ showMsg('Set WORKER_URL in this file first.','err'); return; }

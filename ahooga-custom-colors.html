@@ -503,7 +503,7 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
         <li style="position:relative;padding:10px 0 10px 40px;border-bottom:1px dashed var(--border)" class="guide-step">
           <strong>Send it all to Deco Coat.</strong> In <span class="tabref">Order Form</span> click
           <span class="btnref">✉ Email Deco Coat</span>. It produces an <code>.eml</code> with the
-          <strong>PO PDF + order form + labels</strong> attached, addressed to Wietze. Open it, then send — and ask Deco Coat
+          <strong>PO PDF + order form + labels</strong> attached, addressed to Deco Coat (FTN@decocoat.nl). Open it, then send — and ask Deco Coat
           to confirm the painting week.
         </li>
         <li style="position:relative;padding:10px 0 10px 40px;border-bottom:1px dashed var(--border)" class="guide-step">
@@ -1358,7 +1358,7 @@ async function syncOdoo() {
 
     // ── 1. SALES ORDERS (confirmed, not fully delivered) ──────────────────
     const soData = toArr(await odooCall('sale.order','search_read',
-      [[['state','in',['sale','done']],['delivery_status','in',['pending','started','partial','ready']]]],
+      [[['state','in',['sale','done']],['delivery_status','in',['pending','started','partial','ready']],['x_cc_bike_source','!=','stock']]],   // 25 Nov 2026: Louise 'In stock' custom colour bikes need no Deco Coat PO
       {fields:['name','partner_id','commitment_date','order_line','team_id'],limit:1000}));
 
     const lineIds = soData.flatMap(o=>toArr(o.order_line));
@@ -4704,7 +4704,11 @@ async function pullSerialsFromRegistry(opts){
 
 // ── "Sent to Deco Coat" status (shared via the Cloudflare registry) ──────────
 // State per order:  'nopo' (no Deco Coat PO yet) · 'ready' (PO done, not sent) · 'sent'.
-function isSentToDeco(o){ const k = soKey(o && o.name); return !!(k && sentStatus[k]); }
+let decoSentPOs = {};   // PO name -> date the order email went out (read from Odoo by detectDecocoatPOs)
+function isSentToDeco(o){
+  const po = decoCoatPO(o); if(po && decoSentPOs[po]) return true;
+  const k = soKey(o && o.name); return !!(k && sentStatus[k]);
+}
 function decoSendState(o){ if(!decoCoatPO(o)) return 'nopo'; return isSentToDeco(o) ? 'sent' : 'ready'; }
 
 // Pull the shared "sent" list from the registry (the team's source of truth).
@@ -5455,11 +5459,14 @@ async function detectDecocoatPOs(){
   try{
     const A = v => Array.isArray(v) ? v : (v ? [v] : []);
     const soToPO = {};
+    let odooOk = false;
     // 1) Odoo Deco Coat purchase orders + their SO# notes
+    //    Dec 2026: cancelled POs and qty-0 "CANCELLED" lines are skipped, and the NEWEST PO wins
+    //    (before, the oldest won and cancelled POs counted, so a wrong PO could stick).
     if(cfg && cfg.db && cfg.key){
       try{
         const pos = A(await odooCall('purchase.order','search_read',
-          [['|',['partner_id.name','ilike','deco coat'],['partner_id.name','ilike','decocoat']]],
+          [['&',['state','!=','cancel'],'|',['partner_id.name','ilike','deco coat'],['partner_id.name','ilike','decocoat']]],
           {fields:['name','partner_id','date_order','date_planned','order_line'], limit:300, order:'id desc'}));
         const lineIds = pos.flatMap(p=>A(p.order_line));
         const lines = lineIds.length ? A(await odooCall('purchase.order.line','search_read',
@@ -5468,16 +5475,30 @@ async function detectDecocoatPOs(){
         for(const l of lines){ const pid=A(l.order_id)[0]; (byPO[pid]=byPO[pid]||[]).push(l); }
         for(const p of pos){
           poData[p.name] = {
-            name:p.name, dateOrder:(p.date_order||'').slice(0,10), datePlanned:(p.date_planned||'').slice(0,10),
+            id:p.id, name:p.name, dateOrder:(p.date_order||'').slice(0,10), datePlanned:(p.date_planned||'').slice(0,10),
             partner:A(p.partner_id)[1]||'Deco Coat',
             lines:(byPO[p.id]||[]).map(l=>({name:l.name||'',qty:Number(l.product_qty)||1,price:Number(l.price_unit)||0}))
           };
           for(const l of (byPO[p.id]||[])){
-            for(const sm of (String(l.name||'').toUpperCase().match(/S\s*\d+/g) || [])){
-              soToPO[sm.replace(/\s+/g,'')] = p.name;   // Odoo note (wins)
+            if(!(Number(l.product_qty) > 0) || /^\s*CANCELLED/i.test(l.name||'')) continue;
+            const nm = String(l.name||'').toUpperCase();
+            const hits = nm.match(/SO#\s*S\d+/g) || nm.match(/\bS\s*\d{4,}/g) || [];   // "SO# S28264"; older lines: bare "S28264"
+            for(const sm of hits){
+              const k = sm.replace(/^SO#\s*/,'').replace(/\s+/g,'');
+              if(!soToPO[k]) soToPO[k] = p.name;   // Odoo note wins; POs come newest first
             }
           }
         }
+        odooOk = true;
+        // "Sent to Deco Coat" = Odoo has the order email for that PO (subject ends "(P0xxxx)").
+        // Replaces the shared registry list, which stopped returning data.
+        try{
+          const msgs = A(await odooCall('mail.message','search_read',
+            [[['subject','ilike','MAX Custom Colour Frames'],['message_type','in',['email_outgoing','email','comment']]]],
+            {fields:['subject','date'], limit:1000, order:'id desc'}));
+          decoSentPOs = {};
+          for(const m of msgs){ const mm = String(m.subject||'').match(/\((P\d+)\)/); if(mm && !decoSentPOs[mm[1]]) decoSentPOs[mm[1]] = m.date; }
+        }catch(e){ console.warn('sent-mail lookup failed:', e&&e.message); }
       }catch(e){ console.warn('detectDecocoatPOs odoo read failed:', e&&e.message); }
     }
     // 2) Backfill from the Deco Coat Google Sheet for SOs the Odoo notes didn't cover.
@@ -5495,6 +5516,10 @@ async function detectDecocoatPOs(){
     for(const o of [...orders,...manualOrders]){
       const po = soToPO[soKey(o.name)];
       if(po){ if(o.decoCoatPO!==po) n++; o.decoCoatPO = po; o.poRef = po; }  // Deco Coat (painting) PO
+      else if(odooOk && o.decoCoatPO){                                       // stale value (e.g. Okazi PO) — drop it
+        if(o.poRef === o.decoCoatPO) o.poRef = o.okaziPO || null;
+        o.decoCoatPO = null; n++;
+      }
     }
     if(n){ try{ save(); }catch(e){} }
     return n;
@@ -5650,10 +5675,10 @@ async function emailToSupplier(o){
   }catch(e){ console.warn('labels pdf failed', e&&e.message); }
   // body — mirrors Ahooga's standard note to Deco Coat
   const n = lns.length || 1;
-  const body = `Good afternoon Wietze,\n\nI hope you are doing well.\n\nWe would like to place 1 new order for a total of ${n} custom painted frame${n>1?'s':''}. Please find attached the corresponding purchase order (${po}), labels, and order forms.\n\nCould you please confirm in which week we can paint these frames?\n\nPlease let me know if anything is unclear or if you require any further information.\nThank you in advance for your support.\n\nBest regards,\nAhooga – Purchasing and Supply Chain\nsupply@ahooga.bike`;
+  const body = `Good afternoon Deco Coat team,\n\nI hope you are doing well.\n\nWe would like to place 1 new order for a total of ${n} custom painted frame${n>1?'s':''}. Please find attached the corresponding purchase order (${po}), labels, and order forms.\n\nCould you please confirm in which week we can paint these frames?\n\nPlease let me know if anything is unclear or if you require any further information.\nThank you in advance for your support.\n\nBest regards,\nAhooga – Purchasing and Supply Chain\nsupply@ahooga.bike`;
   const stamp = new Date().toISOString().slice(0,10).replace(/-/g,'');
   const eml = buildEml({
-    to:'Wietze Hoppe | Decocoat <wietzehoppe@decocoat.nl>',
+    to:'Deco Coat <FTN@decocoat.nl>',
     cc:'Supply Ahooga <supply@ahooga.bike>, Felix Fabich <felix@ahooga.bike>',
     subject:`New Orders – MAX Custom Colour Frames - ${stamp} (${po})`,
     body, atts
@@ -5681,7 +5706,7 @@ async function emailToSupplier(o){
    Coat's spam and you will not find out for a week. Reply-To carries the
    right address either way, so replies come back to Supply regardless.
    ───────────────────────────────────────────────────────────────────────── */
-const DECO_MAIL_TO      = 'wietzehoppe@decocoat.nl';
+const DECO_MAIL_TO      = 'FTN@decocoat.nl';   // Dec 2026: was Wietze
 const DECO_MAIL_CC      = 'massimiliano@ahooga.bike,supply@ahooga.bike';
 const DECO_MAIL_FROM    = '';                      /* blank = Odoo's default sender */
 const DECO_MAIL_REPLYTO = 'supply@ahooga.bike';
@@ -5712,6 +5737,7 @@ async function sendDecoOrderFormViaOdoo(){
       auto_delete: false
     };
     if(DECO_MAIL_FROM) vals.email_from = DECO_MAIL_FROM;
+    if(poData[po] && poData[po].id){ vals.model = 'purchase.order'; vals.res_id = poData[po].id; }   // shows in the PO's chatter
     if(attIds.length) vals.attachment_ids = [[6,0,attIds]];
 
     const mailId = await odooCall('mail.mail','create',[vals]);
@@ -5726,6 +5752,7 @@ async function sendDecoOrderFormViaOdoo(){
       ofAlert('Odoo refused to send the email — check Settings → Technical → Outgoing Mail Servers. Nothing was sent; use “✉ Email Deco Coat” to send it by hand.','warn');
       return;
     }
+    decoSentPOs[po] = new Date().toISOString();   // Odoo now holds the mail; next Sync reads it back
     try{ await markSentToDeco(pack.lns); }catch(e){ console.warn('mark-sent failed', e&&e.message); }
     ofAlert('Sent to Deco Coat for ' + po + ' (' + pack.atts.length + ' attachment' +
             (pack.atts.length===1?'':'s') + '), cc ' + DECO_MAIL_CC + '. Marked as sent.','success');
@@ -5763,7 +5790,7 @@ async function buildDecoMailPack(o, po){
   }catch(e){ console.warn('labels pdf failed', e&&e.message); }
 
   const n = lns.length || 1;
-  const body = `Good afternoon Wietze,\n\nI hope you are doing well.\n\nWe would like to place 1 new order for a total of ${n} custom painted frame${n>1?'s':''}. Please find attached the corresponding purchase order (${po}), labels, and order forms.\n\nCould you please confirm in which week we can paint these frames?\n\nPlease let me know if anything is unclear or if you require any further information.\nThank you in advance for your support.\n\nBest regards,\nAhooga – Purchasing and Supply Chain\nsupply@ahooga.bike`;
+  const body = `Good afternoon Deco Coat team,\n\nI hope you are doing well.\n\nWe would like to place 1 new order for a total of ${n} custom painted frame${n>1?'s':''}. Please find attached the corresponding purchase order (${po}), labels, and order forms.\n\nCould you please confirm in which week we can paint these frames?\n\nPlease let me know if anything is unclear or if you require any further information.\nThank you in advance for your support.\n\nBest regards,\nAhooga – Purchasing and Supply Chain\nsupply@ahooga.bike`;
   const stamp = new Date().toISOString().slice(0,10).replace(/-/g,'');
   return { lns, atts, body, subject:`New Orders – MAX Custom Colour Frames - ${stamp} (${po})` };
 }
