@@ -5446,7 +5446,7 @@ async function emailToSupplier(o){
   const body = `Good afternoon Deco Coat team,\n\nI hope you are doing well.\n\nWe would like to place 1 new order for a total of ${n} custom painted frame${n>1?'s':''}. Please find attached the corresponding purchase order (${po}), labels, and order forms.\n\nCould you please confirm in which week we can paint these frames?\n\nPlease let me know if anything is unclear or if you require any further information.\nThank you in advance for your support.\n\nBest regards,\nAhooga – Purchasing and Supply Chain\nsupply@ahooga.bike`;
   const stamp = new Date().toISOString().slice(0,10).replace(/-/g,'');
   const eml = buildEml({
-    to:'Deco Coat <FTN@decocoat.nl>',
+    to:'Deco Coat <office@decocoat.nl>',
     cc:'Supply Ahooga <supply@ahooga.bike>, Felix Fabich <felix@ahooga.bike>',
     subject:`New Orders – MAX Custom Colour Frames - ${stamp} (${po})`,
     body, atts

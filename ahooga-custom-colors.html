@@ -503,7 +503,7 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
         <li style="position:relative;padding:10px 0 10px 40px;border-bottom:1px dashed var(--border)" class="guide-step">
           <strong>Send it all to Deco Coat.</strong> In <span class="tabref">Order Form</span> click
           <span class="btnref">✉ Email Deco Coat</span>. It produces an <code>.eml</code> with the
-          <strong>PO PDF + order form + labels</strong> attached, addressed to Deco Coat (FTN@decocoat.nl). Open it, then send — and ask Deco Coat
+          <strong>PO PDF + order form + labels</strong> attached, addressed to Deco Coat (office@decocoat.nl). Open it, then send — and ask Deco Coat
           to confirm the painting week.
         </li>
         <li style="position:relative;padding:10px 0 10px 40px;border-bottom:1px dashed var(--border)" class="guide-step">
@@ -5678,7 +5678,7 @@ async function emailToSupplier(o){
   const body = `Good afternoon Deco Coat team,\n\nI hope you are doing well.\n\nWe would like to place 1 new order for a total of ${n} custom painted frame${n>1?'s':''}. Please find attached the corresponding purchase order (${po}), labels, and order forms.\n\nCould you please confirm in which week we can paint these frames?\n\nPlease let me know if anything is unclear or if you require any further information.\nThank you in advance for your support.\n\nBest regards,\nAhooga – Purchasing and Supply Chain\nsupply@ahooga.bike`;
   const stamp = new Date().toISOString().slice(0,10).replace(/-/g,'');
   const eml = buildEml({
-    to:'Deco Coat <FTN@decocoat.nl>',
+    to:'Deco Coat <office@decocoat.nl>',
     cc:'Supply Ahooga <supply@ahooga.bike>, Felix Fabich <felix@ahooga.bike>',
     subject:`New Orders – MAX Custom Colour Frames - ${stamp} (${po})`,
     body, atts
@@ -5706,7 +5706,7 @@ async function emailToSupplier(o){
    Coat's spam and you will not find out for a week. Reply-To carries the
    right address either way, so replies come back to Supply regardless.
    ───────────────────────────────────────────────────────────────────────── */
-const DECO_MAIL_TO      = 'FTN@decocoat.nl';   // Dec 2026: was Wietze
+const DECO_MAIL_TO      = 'office@decocoat.nl';   // Dec 2026: was Wietze
 const DECO_MAIL_CC      = 'massimiliano@ahooga.bike,supply@ahooga.bike';
 const DECO_MAIL_FROM    = '';                      /* blank = Odoo's default sender */
 const DECO_MAIL_REPLYTO = 'supply@ahooga.bike';

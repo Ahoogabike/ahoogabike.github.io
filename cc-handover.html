@@ -227,7 +227,7 @@
       <label class="fld"><span>DSV product code</span><input id="cfg-dsvprod" placeholder="CMG"/></label>
       <label class="chk" style="align-self:center"><input type="checkbox" id="cfg-autobook"> Submit DSV as final booking (unchecked = draft in myDSV)</label>
     </div>
-    <label class="fld"><span>Deco Coat label email — defaults to FTN@decocoat.nl</span><input id="cfg-decoemail" placeholder="FTN@decocoat.nl"/></label>
+    <label class="fld"><span>Deco Coat label email — defaults to office@decocoat.nl</span><input id="cfg-decoemail" placeholder="office@decocoat.nl"/></label>
     <label class="fld"><span>Copy label email to (cc) — defaults to massimiliano@ahooga.bike</span><input id="cfg-labelcc" placeholder="massimiliano@ahooga.bike"/></label>
     <button class="btn btn-ghost btn-sm" onclick="saveSettings()">Save settings</button>
     <span class="hint" id="save-state" style="margin-left:8px"></span>
@@ -382,8 +382,8 @@ async function vvLoad(){
 /* Dec 2026: the Deco Coat PO comes straight from Odoo (lines "SO# Sxxxxx" on non-cancelled Deco Coat POs,
    newest first). The registry's decoPO could hold the Okazi PO, so it is only a fallback now. */
 let DECO_PO = {};
-/* Deco Coat contact changed Dec 2026: an old saved Wietze address is replaced by FTN@ */
-function decoEmailSetting(){ const v=(SET.decoEmail!==undefined?String(SET.decoEmail):'FTN@decocoat.nl'); return /wietze/i.test(v)?'FTN@decocoat.nl':v; }
+/* Deco Coat contact changed Dec 2026: an old saved Wietze or FTN@ address is replaced by office@ */
+function decoEmailSetting(){ const v=(SET.decoEmail!==undefined?String(SET.decoEmail):'office@decocoat.nl'); return /wietze|ftn@decocoat/i.test(v)?'office@decocoat.nl':v; }
 async function loadDecoPOs(){
   try{
     const lines = await odoo('purchase.order.line','search_read',
