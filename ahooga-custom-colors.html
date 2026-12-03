@@ -377,7 +377,7 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
         <button class="btn btn-primary btn-sm" onclick="createLabels({selected:true})">🏷 Labels — selected <span id="lbl-sel-count" style="font-weight:600"></span></button>
         <button class="btn btn-success btn-sm" onclick="exportUpdatedDecocoat()">⬇ Updated Decocoat file</button>
         <button class="btn btn-secondary btn-sm" title="Legacy fallback: link serials that were previously typed into the Decocoat sheet. New serials come from Velovisie's scan — use Sync VV serials." onclick="assignSerials()">#️⃣ Link Decocoat serials</button>
-        <button class="btn btn-primary btn-sm" title="Pull SO ↔ serial pairings scanned by Velovisie at the assembly line (Cloudflare registry)." onclick="pullSerialsFromRegistry()">↻ Sync VV serials</button>
+        <button class="btn btn-primary btn-sm" title="Pull SO ↔ serial pairings from Velovisie's montagelijst (column O, same as the VV board) and their scan registry." onclick="pullSerialsFromRegistry()">↻ Sync VV serials</button>
         <button class="btn btn-primary btn-sm" title="Send each custom order's colours, codes, PO and text flag to the Deco Coat board so the dots show on the cards." onclick="pushColoursNow()">🎨 Push colours to Deco Coat</button>
         <span style="font-size:11px;color:var(--text3);align-self:center">Order forms, PO PDF &amp; emails are in the <strong>Order Form</strong> tab.</span>
       </div>
@@ -4677,33 +4677,81 @@ function assignSerials(){
     : `No new serials to link. Frame serials are assigned by Decocoat during painting${pending?` — ${pending} frame(s) still awaiting one.`:'.'}`);
 }
 
-// Pull SO↔serial pairings registered by Velovisie's barcode scan (Cloudflare Worker).
-// This is the live "frame serial" source of truth, ahead of the Deco Coat sheet.
+// Velovisie's montagelijst ("Ahooga Max Assembly Monitoring", tab VV_total_raw) —
+// the same sheet the VV board reads. Column "bike ID NR" holds the MACU serial and
+// column O ("comments") the sales order, written by Velovisie as they assemble.
+// One SO can hold several bikes, so serials are collected per SO and joined.
+const MONTAGE_SHEET_ID = '1iWZRNEVKU8trg4k0AHmz0HmO_Dm1pOwg_A-iQpauPq4';
+const MONTAGE_TAB = 'VV_total_raw';
+function parseCsvRows(text){
+  const rows=[]; let row=[], f='', q=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c==='"'){ if(text[i+1]==='"'){ f+='"'; i++; } else q=false; } else f+=c; }
+    else if(c==='"') q=true;
+    else if(c===','){ row.push(f); f=''; }
+    else if(c==='\n'){ row.push(f); rows.push(row); row=[]; f=''; }
+    else if(c!=='\r') f+=c;
+  }
+  if(f!==''||row.length){ row.push(f); rows.push(row); }
+  return rows;
+}
+async function montageSerialPairs(){
+  const url = 'https://docs.google.com/spreadsheets/d/'+MONTAGE_SHEET_ID+'/gviz/tq?tqx=out:csv&sheet='+encodeURIComponent(MONTAGE_TAB);
+  const resp = await fetch(url, { redirect:'follow' });
+  if(!resp.ok) throw new Error('HTTP '+resp.status);
+  const text = await resp.text();
+  if(/^\s*<(!doctype|html)/i.test(text.slice(0,40))) throw new Error('sheet not readable');
+  const rows = parseCsvRows(text);
+  let h=-1, iId=-1, iSo=14;   // column O = index 14
+  for(let i=0;i<Math.min(rows.length,20);i++){
+    const cells = rows[i].map(c=>String(c||'').trim().toLowerCase());
+    const a = cells.findIndex(c=>/bike\s*id/.test(c));
+    if(a<0) continue;
+    h=i; iId=a; const b=cells.findIndex(c=>/^comments?$/.test(c)); if(b>=0) iSo=b; break;
+  }
+  if(h<0) throw new Error('header row not found');
+  const bySo = {};
+  for(let i=h+1;i<rows.length;i++){
+    const r = rows[i]||[];
+    const m = String(r[iId]||'').toUpperCase().match(/MACU\s*\d{7}/);
+    if(!m) continue;
+    const serial = m[0].replace(/\s+/g,'');
+    const sos = String(r[iSo]||'').toUpperCase().match(/S\s*\d{4,6}/g) || [];
+    for(const s of sos){ const k=soKey(s); if(!k) continue; (bySo[k]=bySo[k]||[]); if(!bySo[k].includes(serial)) bySo[k].push(serial); }
+  }
+  return bySo;
+}
+
+// Pull SO↔serial pairings: first the montagelijst column O (same as the VV board),
+// then Velovisie's barcode-scan registry for any order the sheet doesn't cover.
 async function pullSerialsFromRegistry(opts){
   opts = opts || {};
   const url = (cfg.serialRegistryUrl||'').trim();
-  if(!url){ if(!opts.silent) formsAlert('No VV serial registry URL set. Add your Cloudflare Worker URL in Settings.','warn'); return 0; }
+  let n = 0; const notes = [];
   try{
-    const resp = await fetch(url, { redirect:'follow' });
-    if(!resp.ok) throw new Error('HTTP '+resp.status);
-    const list = await resp.json();
-    if(!Array.isArray(list)) throw new Error('unexpected response');
-    let n = 0;
-    for(const r of list){
-      const k = soKey(r && r.so); const v = String((r&&r.serial)||'').trim().toUpperCase();
-      if(k && v){ registrySerials[k] = v; n++; }
-    }
-    await pullSentStatusFromRegistry({silent:true});
-    await pullDecoStatusFromRegistry({silent:true});
-    save();
-    if(typeof renderCustom==='function') renderCustom();
-    if(typeof renderQueue==='function') renderQueue();
-    if(!opts.silent) formsAlert(`Synced ${n} frame serial(s) from the VV scan registry.`, n?undefined:'warn');
-    return n;
-  }catch(e){
-    if(!opts.silent) formsAlert('Could not reach the VV serial registry: '+(e&&e.message||e),'warn');
-    return 0;
+    const bySo = await montageSerialPairs();
+    for(const k of Object.keys(bySo)){ registrySerials[k] = bySo[k].sort().join(', '); n++; }
+  }catch(e){ notes.push('montagelijst: '+((e&&e.message)||e)); }
+  if(url){
+    try{
+      const resp = await fetch(url, { redirect:'follow' });
+      if(!resp.ok) throw new Error('HTTP '+resp.status);
+      const list = await resp.json();
+      if(!Array.isArray(list)) throw new Error('unexpected response');
+      for(const r of list){
+        const k = soKey(r && r.so); const v = String((r&&r.serial)||'').trim().toUpperCase();
+        if(k && v && !registrySerials[k]){ registrySerials[k] = v; n++; }
+      }
+      await pullSentStatusFromRegistry({silent:true});
+      await pullDecoStatusFromRegistry({silent:true});
+    }catch(e){ notes.push('scan registry: '+((e&&e.message)||e)); }
   }
+  save();
+  if(typeof renderCustom==='function') renderCustom();
+  if(typeof renderQueue==='function') renderQueue();
+  if(!opts.silent) formsAlert(`Synced serials for ${n} order(s) from the montagelijst${url?' and VV scan registry':''}.`+(notes.length?' Could not read — '+notes.join('; '):''), (n&&!notes.length)?undefined:'warn');
+  return n;
 }
 
 // ── "Sent to Deco Coat" status (shared via the Cloudflare registry) ──────────
