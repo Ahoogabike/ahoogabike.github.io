@@ -1203,6 +1203,18 @@ function parseXmlrpcArray(text) {
 
 let odooUid = null;
 
+// Odoo puts its error in <member><name>faultString</name><value><string>…</string></value></member>
+// (there is no <faultString> tag). Return the readable message: for a UserError the whole text, for a
+// traceback its last line. Until 3 Dec 2026 every Odoo refusal showed only "XML-RPC fault".
+function xmlrpcFault(text){
+  const m = String(text||'').match(/<name>\s*faultString\s*<\/name>\s*<value>\s*(?:<string>)?([\s\S]*?)<\/(?:string|value)>/);
+  if(!m) return 'XML-RPC fault';
+  const t = m[1].replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&amp;/g,'&').trim();
+  const ls = t.split('\n').map(x=>x.trim()).filter(Boolean);
+  const last = ls.length > 1 ? ls[ls.length-1] : t;
+  return last.replace(/^[\w.]*(UserError|ValidationError|AccessError|MissingError|RedirectWarning|Exception|Error):\s*/,'').substring(0,400) || 'XML-RPC fault';
+}
+
 async function odooAuth() {
   // Use XML-RPC /xmlrpc/2/common with API key
   const body = buildXmlrpc('authenticate', [cfg.db, cfg.user, cfg.key, {}]);
@@ -1210,9 +1222,7 @@ async function odooAuth() {
   const uid = parseXmlrpcInt(text);
   if(uid && uid > 0) { odooUid = uid; return true; }
   // Try to get error message
-  const faultMatch = text.match(/<faultString>(.*?)<\/faultString>/s);
-  const fault = faultMatch ? faultMatch[1].substring(0,200) : text.substring(0,200);
-  throw new Error('Authentication failed: ' + fault);
+  throw new Error('Authentication failed: ' + (text.includes('<fault>') ? xmlrpcFault(text) : text.substring(0,200)));
 }
 
 async function odooCall(model, method, args, kwargs={}) {
@@ -1224,10 +1234,7 @@ async function odooCall(model, method, args, kwargs={}) {
     Object.assign({}, kwargs, { context: Object.assign({}, kwargs.context, { allowed_company_ids:[1], company_id:1 }) })
   ]);
   const text = await xmlrpcCall('/xmlrpc/2/object', body);
-  if(text.includes('<fault>')) {
-    const faultMatch = text.match(/<faultString>(.*?)<\/faultString>/s);
-    throw new Error(faultMatch ? faultMatch[1].substring(0,300) : 'XML-RPC fault');
-  }
+  if(text.includes('<fault>')) throw new Error(xmlrpcFault(text));
   // Parse response based on content
   return parseXmlrpcResponse(text);
 }
@@ -1280,10 +1287,7 @@ if(typeof window!=='undefined') window.debugColorFields = debugColorFields;
 function parseXmlrpcResponse(text) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(text, 'text/xml');
-  if(doc.querySelector('fault')) {
-    const faultStr = doc.querySelector('faultString');
-    throw new Error(faultStr ? faultStr.textContent.substring(0,300) : 'XML-RPC fault');
-  }
+  if(doc.querySelector('fault')) throw new Error(xmlrpcFault(text));
   const param = doc.querySelector('methodResponse > params > param > value');
   if(!param) return null;
   return parseNode(param);
@@ -5467,10 +5471,10 @@ async function detectDecocoatPOs(){
       try{
         const pos = A(await odooCall('purchase.order','search_read',
           [['&',['state','!=','cancel'],'|',['partner_id.name','ilike','deco coat'],['partner_id.name','ilike','decocoat']]],
-          {fields:['name','partner_id','date_order','date_planned','order_line'], limit:300, order:'id desc'}));
+          {fields:['name','partner_id','date_order','date_planned','date_approve','order_line'], limit:300, order:'id desc'}));
         const lineIds = pos.flatMap(p=>A(p.order_line));
         const lines = lineIds.length ? A(await odooCall('purchase.order.line','search_read',
-          [[['id','in',lineIds]]], {fields:['order_id','name','product_qty','price_unit']})) : [];
+          [[['id','in',lineIds]]], {fields:['order_id','name','product_qty','price_unit','qty_received']})) : [];
         const byPO = {};
         for(const l of lines){ const pid=A(l.order_id)[0]; (byPO[pid]=byPO[pid]||[]).push(l); }
         for(const p of pos){
@@ -5499,6 +5503,14 @@ async function detectDecocoatPOs(){
           decoSentPOs = {};
           for(const m of msgs){ const mm = String(m.subject||'').match(/\((P\d+)\)/); if(mm && !decoSentPOs[mm[1]]) decoSentPOs[mm[1]] = m.date; }
         }catch(e){ console.warn('sent-mail lookup failed:', e&&e.message); }
+        // 3 Dec 2026: POs confirmed before 2 Dec were sent outside Odoo (the old shared list, now empty, held that),
+        // and a PO with frames already received obviously reached Deco Coat: both count as sent.
+        for(const p of pos){
+          if(decoSentPOs[p.name]) continue;
+          const conf = String(p.date_approve || p.date_order || '').slice(0,10);
+          const recv = (byPO[p.id]||[]).some(l => Number(l.qty_received) > 0);
+          if(recv || (conf && conf < '2026-12-02')) decoSentPOs[p.name] = conf || 'received';
+        }
       }catch(e){ console.warn('detectDecocoatPOs odoo read failed:', e&&e.message); }
     }
     // 2) Backfill from the Deco Coat Google Sheet for SOs the Odoo notes didn't cover.
