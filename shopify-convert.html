@@ -410,10 +410,11 @@ async function emailDealer(name){
     let cn=await odoo('account.move','search_read',[[['move_type','=','out_refund'],['ref','=',ref]]],{fields:['name','amount_total','state'],limit:1});
     cn=(cn&&cn[0])||null;
     const net=Math.max((Number(o.total||0)||0)-(Number(o.tax||0)||0),0);
-    const exVat=Math.round(net*DEALER_CREDIT.pct)/100;
+    const ship=(o.mapped_lines||[]).some(l=>/^AH/i.test(String(l.odoo_reference||'')))?39:7;   /* shipping the customer did not pay: bike 39, accessories only 7 */
+    const exVat=Math.max(Math.round(net*DEALER_CREDIT.pct)/100-ship,0);
     const cnLine = cn
       ? `Credit note ${cn.name} (${cn.state}) for ${money(cn.amount_total,o.currency)} has been created in Odoo.`
-      : `A dealer-compensation credit note of about ${money(exVat,o.currency)} (ex VAT) will be created in Odoo once this order is converted.`;
+      : `A dealer-compensation credit note of about ${money(exVat,o.currency)} (ex VAT) will be created and sent automatically as soon as you mark the order as handed over in the dealer portal (Click & collect).`;
     const subject=`Ahooga – dealer delivery compensation – ${o.name}`;
     const body=[
       `Hello ${dealer.name||''}`.trim()+',',
@@ -426,7 +427,7 @@ async function emailDealer(name){
       `- Order: ${o.name}`,
       `- Customer: ${o.customer||''}`,
       `- Order total: ${money(o.total,o.currency)}`,
-      `- Dealer compensation: ${DEALER_CREDIT.pct}% of the ex-VAT amount (${money(exVat,o.currency)} ex VAT)`,
+      `- Dealer compensation: ${DEALER_CREDIT.pct}% of the ex-VAT amount, minus the € ${ship} shipping the customer did not pay (${money(exVat,o.currency)} ex VAT)`,
       ``,
       `Kind regards,`,
       `Ahooga`
@@ -483,7 +484,8 @@ async function convertOrder(name){
     const soName=(rec&&rec[0]&&rec[0].name)||('#'+soId);
     statusCache[name]=soName;
     let extra='';
-    if(dealerPartner){ try{ const cn=await createDealerCredit(o,dealerPartner); extra=' · credit note '+cn.name+' ('+cn.state+')'; }catch(e){ extra=' · credit note FAILED: '+e.message; } }
+    /* 5 Dec 2026: no dealer credit note here any more. It is made (posted + sent) when the dealer presses Handed over in the dealer portal (Odoo action 1814). */
+    if(dealerPartner){ extra=' · dealer credit note follows when the dealer marks it handed over in the portal'; }
     alert_('✓ '+name+' → Odoo draft '+soName+extra,'ok');
     renderOrders();
   }catch(e){ alert_('Convert failed for '+name+': '+e.message,'err'); }
