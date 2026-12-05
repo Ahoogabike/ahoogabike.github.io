@@ -807,6 +807,9 @@ const COLOUR_REF = {
   'castle bronze':{ref:'MH0155',primer:''}   // primer TBC — confirm with Deco Coat
 };
 function colourRef(name){ return name ? (COLOUR_REF[String(name).trim().toLowerCase()]||{ref:'',primer:''}) : {ref:'',primer:''}; }
+// DE/FR/NL shop words → English (5 Dec 2026, S28432: 'Glänzend', 'Groß' were not understood)
+const CC_EN={'glänzend':'Glossy','glaenzend':'Glossy','glanzend':'Glossy','glans':'Glossy','brillant':'Glossy','matt':'Matte','mat':'Matte','mate':'Matte','groß':'Large','gross':'Large','groot':'Large','grand':'Large','klein':'Small','petit':'Small'};
+function ccEnWords(v){ return String(v).split(' ').map(w=>CC_EN[w.toLowerCase()]||w).join(' '); }
 function titleWords(s){ return String(s).replace(/\b\w/g,c=>c.toUpperCase()); }
 function attrVal(o, re){ const a=(o.attrs||[]).find(x=>re.test(x.attr||'')); return a?(a.val||'').trim():''; }
 
@@ -824,7 +827,7 @@ function parseOrderColours(o){
     found.sort((a,b)=>a.idx-b.idx);
     if(!mainName && found[0]) mainName = titleWords(found[0].k);
     if(!rearName && found[1]) rearName = titleWords(found[1].k);
-    if(!mainFin){ if(/matte/.test(note)) mainFin='Matte'; else if(/gloss/.test(note)) mainFin='Glossy'; }
+    if(!mainFin){ if(/\bmatte?\b|\bmat\b/.test(note)) mainFin='Matte'; else if(/gloss|gl(ä|ae|a)nz|brillant/.test(note)) mainFin='Glossy'; }
   }
   const mk = (name,fin)=>{ if(!name) return null; const r=colourRef(name); return { name, hex:colourHex(name), finish:fin||'', ref:r.ref, primer:r.primer }; };
   return { main: mk(mainName, mainFin), rear: mk(rearName, rearFin||mainFin),
@@ -4897,7 +4900,7 @@ function mapToCols(pairs){
   // "Glossy Central Park Green" → ["Central Park Green","Glossy"] (finish word glued to the colour)
   const splitFin = (val,fallback)=>{ let c=val, fin=fallback||''; const m=c.match(FIN); if(m){ if(!fin) fin=m[1]; c=c.replace(FIN,' ').replace(/\s+/g,' ').trim(); } return [c,fin]; };
   for(const p of pairs){
-    const k=_k(p.attr); let v=String(p.val||'').trim(); if(!v) continue;
+    const k=_k(p.attr); let v=String(p.val||'').trim(); if(!v) continue; v=ccEnWords(v);
     // "Nightfall Blue (Matte)" → colour + inline finish
     let inlineFinish=''; const pm=v.match(/^(.*?)\s*\(([^)]+)\)\s*$/); if(pm){ v=pm[1].trim(); inlineFinish=pm[2].trim(); }
     const isMain=k.includes('main')||k.includes('front')||k.includes('hoofd');
