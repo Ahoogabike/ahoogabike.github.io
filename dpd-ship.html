@@ -261,7 +261,7 @@ async function connectAndLoad(){
   }catch(e){ alert_('Could not connect: '+esc(e.message),'err'); setPill('err'); }
 }
 
-const AND_WH={ name:'AHOOGA', street:'rue Henri-Joseph Genesse 34 A7', zip:'1070', city:'Anderlecht', countryCode:'BE' };
+const AND_WH={ name:'AHOOGA SRL (A2.07)', street:'Rue des Tanneurs 62A', zip:'1000', city:'Brussels', countryCode:'BE', phone:'+3225801501' }; // Dec 8 2026: returns go to the Tanneurs office
 const LOUISE_WH={ name:'AHOOGA Louise', street:'Avenue Louise 259', zip:'1050', city:'Brussels', countryCode:'BE' };
 // A customer return = an INCOMING transfer whose goods come FROM a customer location
 // (Odoo return wizard, e.g. AND/ANDIN/... with origin "Return of ...").
@@ -645,8 +645,8 @@ async function bookDelivery(id){
 
 /* ── defaults + sender (editable in Settings, stored on this device) ── */
 function getDefaults(){ try{ return Object.assign({service:'Classic',predict:true,predictChannel:'email',weight:2,length:30,width:20,height:15}, JSON.parse(localStorage.getItem('dpd_defaults')||'{}')); }catch(e){ return {service:'Classic',predict:true,predictChannel:'email',weight:2,length:30,width:20,height:15}; } }
-const DPD_SENDER_DEFAULT={ name:'AHOOGA', street:'rue Henri-Joseph Genesse 34 A7', zip:'1070', city:'Anderlecht', countryCode:'BE' };
-function getSender(){ try{ const v=JSON.parse(localStorage.getItem('dpd_sender')||'null'); if(v&&typeof v==='object'&&(v.street||v.city||v.zip||v.name)) return v; }catch(e){} return DPD_SENDER_DEFAULT; }
+const DPD_SENDER_DEFAULT={ name:'AHOOGA SRL (A2.07)', street:'Rue des Tanneurs 62A', zip:'1000', city:'Brussels', countryCode:'BE', phone:'+3225801501' };
+function getSender(){ try{ const v=JSON.parse(localStorage.getItem('dpd_sender')||'null'); if(v&&typeof v==='object'&&(v.street||v.city||v.zip||v.name)&&!/genesse/i.test(v.street||'')) return v; }catch(e){} return DPD_SENDER_DEFAULT; }
 
 /* ── open a base64 PDF in a new tab (for printing) ── */
 function openPdf(b64,name){
