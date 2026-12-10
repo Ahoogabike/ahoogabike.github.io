@@ -796,6 +796,17 @@ function spSay(html, kind){
     ? '<div class="note '+(kind||'')+'" style="margin-top:10px">'+html+'</div>' : '';
 }
 
+/* Accessories that leave with the bike (10 Dec 2026), from the Velovisie delivery in Odoo. */
+function spAcc(r){
+  var a = r.accessories;
+  if(a === null || a === undefined) return '<div class="sub" style="margin-top:8px">🧰 Accessories: unknown (no Velovisie delivery in Odoo). Ask the office.</div>';
+  if(!a.length) return '<div style="margin-top:8px;font-weight:700">🚲 Bike only · no accessories</div>';
+  var miss = a.filter(function(x){ return !x.arrived; }).length;
+  return '<div style="margin-top:10px;padding:10px 12px;border-radius:10px;background:'+(miss?'#fdecea':'#e8f5e9')+'">'+
+    '<div style="font-weight:700">🧰 With '+a.length+' accessor'+(a.length===1?'y':'ies')+(miss?' · '+miss+' not arrived from Brain Log':' · all arrived')+'</div>'+
+    a.map(function(x){ return '<div class="sub" style="margin-top:3px">'+(x.arrived?'✅':'⏳')+' '+x.qty+' × '+esc(x.name)+' <span style="opacity:.6">'+esc(x.code)+'</span>'+
+      (x.arrived?'':' · <b>not here yet</b>'+(x.have?' ('+x.have+' of '+x.qty+')':''))+'</div>'; }).join('')+'</div>';
+}
 function spCard(r){
   var title = bkDot(r.colour, r.hex) + esc(bkTitle(r));
   var gone  = r.booked && r.booked.bookingId;
@@ -804,7 +815,7 @@ function spCard(r){
     '<div class="sub">'+esc(r.so)+(r.pickRef ? ' · '+esc(r.pickRef) : '')+
       (r.when ? ' · due '+esc(r.when) : '')+'</div>'+
     '<div class="sub" style="opacity:.75;font-family:Figtree,sans-serif">'+
-      esc(r.serial)+'</div>';
+      esc(r.serial)+'</div>'+ spAcc(r);
 
   var foot;
   if(gone){
@@ -1104,7 +1115,7 @@ function wzPath(){
   var w = WZ.a.what;
   if(w === 'pallet') return ['what','pallets','ptype','height','kg','sum'];
   if(w === 'box') return (WZ.row.customer ? ['what'] : ['what','barcodes']).concat(['boxes','size','kg','sum']);
-  if(w === 'bike') return ['what','packed','sum'];
+  if(w === 'bike') return (WZ.row.accessories && WZ.row.accessories.length) ? ['what','packed','acc','sum'] : ['what','packed','sum'];
   if(w === 'other') return ['what','other'];
   return ['what','x','x','x','sum'];
 }
@@ -1164,8 +1175,21 @@ function wzRender(){
       '<button class="wz-opt wz-go" id="wz-kggo" onclick="wzPick(\'kg\',WZ.kg,\'sum\')"><span><b>✓ Confirm '+WZ.kg+' kg</b></span></button>';
   } else if(s === 'packed'){
     h = '<h3>Is the bike packed in its bike box?</h3><div class="wz-sub">'+esc(r.serial||'')+' · '+esc(bkTitle(r))+'</div>'+
-      wzOpt('✅','Yes, packed and closed','Frame sticker visible on the box', "wzGo('sum')")+
+      wzOpt('✅','Yes, packed and closed','Frame sticker visible on the box', "wzGo('"+((r.accessories&&r.accessories.length)?'acc':'sum')+"')")+
       wzOpt('⏳','Not yet','Pack it first, then come back', "wzClose()");
+  } else if(s === 'acc'){
+    var acc = r.accessories || [], miss = acc.filter(function(x){ return !x.arrived; });
+    var list = '<div class="wz-sum">'+acc.map(function(x){ return '<div>'+(x.arrived?'✅ ':'⏳ ')+x.qty+' × '+esc(x.name)+'<span>'+esc(x.code)+(x.arrived?' · arrived':' · NOT arrived from Brain Log')+'</span></div>'; }).join('')+'</div>';
+    if(miss.length){
+      h = '<h3>'+miss.length+' accessor'+(miss.length===1?'y has':'ies have')+' not arrived</h3><div class="wz-sub">This order ships with these accessories. Odoo says '+(miss.length===1?'one is':'some are')+' not at Velovisie yet. Do not ship the bike alone unless the office says so.</div>'+list+
+        wzOpt('✋','Stop: I tell the office','Nothing is booked', "wzClose()")+
+        wzOpt('📦','They are here: they are packed with the bike','Odoo is behind; the office will fix the stock', "wzPick('accnote','here','sum')")+
+        wzOpt('🚲','The office said: ship the bike now, accessories later','', "wzPick('accnote','later','sum')");
+    } else {
+      h = '<h3>Are the accessories packed with the bike?</h3><div class="wz-sub">They all arrived from Brain Log. They go in the same shipment.</div>'+list+
+        wzOpt('✅','Yes, all packed with the bike','', "wzPick('accnote','packed','sum')")+
+        wzOpt('✋','No, something is missing','Stop and tell the office', "wzClose()");
+    }
   } else if(s === 'other'){
     h = '<h3>Mark it as delivered?</h3><div class="wz-sub">'+esc(WZ.ref)+' for '+esc(dest)+' left Velovisie without a label of ours (in a bike box, or picked up). Nothing is booked. The delivery is closed in Odoo.</div>'+
       '<div id="wz-msg"></div>'+
@@ -1179,7 +1203,12 @@ function wzRender(){
     var C = a.what === 'box' ? 'DPD' : 'DSV', what;
     if(a.what === 'pallet') what = a.pallets+' '+(a.ptype==='EUR'?'Euro pallet (120 × 80)':'big pallet (120 × 100)')+(a.pallets>1?'s':'')+', up to '+a.height+' cm high';
     else if(a.what === 'box'){ var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0]; what = a.boxes+' × '+b.t.toLowerCase()+' ('+b.d+')'; }
-    else what = '1 bike in its bike box · '+esc(r.serial||'');
+    else { what = '1 bike in its bike box · '+esc(r.serial||'');
+      var ac = r.accessories || [];
+      if(ac.length) what += '<br>+ '+ac.map(function(x){ return x.qty+' × '+esc(x.name); }).join(', ')+
+        (a.accnote==='later' ? ' <b style="color:#c62828">(accessories NOT in this shipment: office said later)</b>' : (a.accnote==='here' ? ' <b>(packed: Odoo did not show them yet)</b>' : ''));
+      else if(r.accessories) what += '<br>No accessories';
+    }
     h = '<h3>'+(WZ.again?'Check and book again':'Check and book')+'</h3><div class="wz-sub">Read it once. If an address is wrong, do not book: tell the office.</div>'+
       (WZ.again && WZ.row.booked ? '<div class="wz-err">This replaces '+esc(WZ.row.booked.carrier||'DPD')+' '+esc(WZ.row.booked.bookingId)+'. Take the old labels off before the new ones go on.</div>' : '')+
       (WZ.pvErr ? '<div class="wz-err">'+esc(WZ.pvErr)+'</div>' : '')+
@@ -1209,7 +1238,7 @@ async function wzBook(){
   try{
     var j, C;
     var ag = WZ.again || undefined;
-    if(a.what === 'bike'){ C = 'DSV'; j = await ibPost('/bike-ship', { so: WZ.ref, again: ag }); }
+    if(a.what === 'bike'){ C = 'DSV'; j = await ibPost('/bike-ship', { so: WZ.ref, again: ag, accNote: a.accnote || '' }); }
     else if(a.what === 'pallet'){ C = 'DSV'; j = await ibPost('/parts-ship', { pick: WZ.ref, carrier: 'dsv', pallets: a.pallets, palletType: a.ptype, heightCm: a.height, kg: a.kg, again: ag }); }
     else { C = 'DPD'; var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0];
       j = await ibPost('/parts-ship', { pick: WZ.ref, parcels: a.boxes, kg: a.kg, box: { length: b.l, width: b.w, height: b.h }, again: ag }); }
