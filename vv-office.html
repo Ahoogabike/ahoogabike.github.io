@@ -1015,11 +1015,18 @@ function ppBarcodes(name){
   var perUnit = false;   /* one label per product: all pieces of that code go in one bag, the label shows how many */
   var cells=[];
   r.lines.forEach(function(l){ var n = perUnit ? l.qty : 1; for(var i=0;i<n;i++) cells.push(l); });
-  var html='<!doctype html><html><head><meta charset="utf-8"><title>Barcodes '+esc(name)+'</title><style>@page{size:A4;margin:10mm 0 0 0}body{margin:0;font-family:Arial,sans-serif}'+
-    '.sheet{display:grid;grid-template-columns:repeat(3,70mm);grid-auto-rows:37mm}.lb{box-sizing:border-box;padding:3mm 4mm;overflow:hidden;page-break-inside:avoid}'+
-    '.c{font-weight:700;font-size:12pt;letter-spacing:.5px}.n{font-size:8pt;line-height:1.15;height:2.3em;overflow:hidden}.q{font-size:11pt;font-weight:700}</style></head><body><div class="sheet">'+
-    cells.map(function(l){ return '<div class="lb">'+c128svg(l.barcode||l.code)+'<div class="c">'+esc(l.barcode||l.code)+'</div><div class="n">'+esc(l.name||l.product)+'</div><div class="q">'+(perUnit?'1 pc':l.qty+' pcs')+' · '+esc(name)+'</div></div>'; }).join('')+
-    '</div><script>window.onload=function(){window.print()}<\/script></body></html>';
+  /* 10 Dec 2026: one label per page, A6 (105 x 148 mm) like the DPD label, so the Velovisie label printer prints it as is. */
+  var html='<!doctype html><html><head><meta charset="utf-8"><title>Barcodes '+esc(name)+'</title><style>@page{size:105mm 148mm;margin:0}'+
+    'html,body{margin:0;padding:0;font-family:Arial,sans-serif}'+
+    '.lb{box-sizing:border-box;width:105mm;height:148mm;padding:8mm 7mm;display:flex;flex-direction:column;page-break-after:always;break-after:page;overflow:hidden}'+
+    '.lb:last-child{page-break-after:auto;break-after:auto}'+
+    '.bc svg{height:38mm!important}.c{font-weight:700;font-size:22pt;letter-spacing:1px;text-align:center;margin-top:2mm}'+
+    '.n{font-size:15pt;line-height:1.2;margin-top:6mm;max-height:5.6em;overflow:hidden}'+
+    '.q{font-size:34pt;font-weight:800;margin-top:auto}.r{font-size:11pt;color:#333;margin-top:2mm}'+
+    '.k{font-size:10pt;color:#555;text-align:right}</style></head><body>'+
+    cells.map(function(l, i){ return '<div class="lb"><div class="k">'+(i+1)+' / '+cells.length+'</div><div class="bc">'+c128svg(l.barcode||l.code)+'</div><div class="c">'+esc(l.barcode||l.code)+'</div>'+
+      '<div class="n">'+esc(l.name||l.product)+'</div><div class="q">'+(perUnit?'1 pc':l.qty+' pcs')+'</div><div class="r">'+esc(name)+'</div></div>'; }).join('')+
+    '<script>window.onload=function(){window.print()}<\/script></body></html>';
   var w=window.open('','_blank'); if(!w){ ppSay('Allow pop-ups to print the barcode labels.','err'); return; } w.document.write(html); w.document.close();
 }
 /* ---------- Ship questionnaire (10 Dec 2026) ----------
