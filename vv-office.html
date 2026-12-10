@@ -1202,7 +1202,7 @@ function wzOpt(icon, title, sub, onclick, disabled){
 }
 function wzPath(){
   var w = WZ.a.what;
-  if(w === 'pallet') return ['what','pallets','ptype','height','kg','sum'];
+  if(w === 'pallet') return ((WZ.row.customer || WZ.row.closed) ? ['what'] : ['what','barcodes']).concat(['pallets','ptype','height','kg','sum']);
   if(w === 'box') return ((WZ.row.customer || WZ.row.closed) ? ['what'] : ['what','barcodes']).concat(['boxes','size','kg','sum']);
   if(w === 'bike') return (WZ.row.accessories && WZ.row.accessories.length) ? ['what','packed','acc','sum'] : ['what','packed','sum'];
   if(w === 'other') return ['what','other'];
@@ -1226,14 +1226,15 @@ function wzRender(){
   if(s === 'what'){
     var isBike = WZ.kind === 'bike';
     h = '<h3>What do you want to ship?</h3><div class="wz-sub">'+esc(WZ.ref)+' → '+esc(dest)+'</div>'+
-      wzOpt('🎁','A pallet', isBike ? 'Not for a bike order' : 'Goes with DSV · DSV collects it here', "wzPick('what','pallet','pallets')", isBike)+
+      wzOpt('🎁','A pallet', isBike ? 'Not for a bike order' : 'Goes with DSV · DSV collects it here', "wzPick('what','pallet','"+((r.customer||r.closed)?'pallets':'barcodes')+"')", isBike)+
       wzOpt('📦','A box (or a few boxes)', isBike ? 'Not for a bike order' : 'Goes with DPD · DPD collects it here', "wzPick('what','box','"+(r.customer?'boxes':'barcodes')+"')", isBike)+
       wzOpt('🚲','A bike', isBike ? 'In its bike box · goes with DSV' : 'Not for a parts order', "wzPick('what','bike','packed')", !isBike)+
       (r.customer && !r.group ? wzOpt('🤝','Nothing: it already left another way', 'In the box with a bike, or picked up', "wzPick('what','other','other')") : '');
   } else if(s === 'barcodes'){
-    h = '<h3>Are the barcode labels on the bags?</h3><div class="wz-sub">Brain Log scans one label per part when the box arrives. One bag per part, label on the bag.</div>'+
+    h = '<h3>Are the barcode labels on the bags?</h3><div class="wz-sub">Brain Log scans one label per part when the box arrives. One bag per part, label on the bag.'+
+      (r.group ? '<br><b>Combined:</b> one box per transfer, its own receiving label on that box. The pallet sheet (no barcode) goes on the outside of the pallet.' : '')+'</div>'+
       wzOpt('🖨️','No, print them now','Opens the label sheet', "ppBarcodes('"+esc(WZ.ref)+"')")+
-      wzOpt('✅','Yes, every bag has its label','', "wzGo('boxes')");
+      wzOpt(WZ.a.what === 'pallet' ? '➡️' : '✅', WZ.a.what === 'pallet' ? 'Printed and stuck on: next' : 'Yes, every bag has its label', '', "wzGo('"+(WZ.a.what === 'pallet' ? 'pallets' : 'boxes')+"')");
   } else if(s === 'pallets' || s === 'boxes'){
     var pal = s === 'pallets', list = pal ? [1,2,3,4] : [1,2,3,4,5,6];
     h = '<h3>How many '+(pal?'pallets':'boxes')+'?</h3><div class="wz-sub">'+(pal?'Count each pallet that leaves.':'Count each box: each one gets its own DPD label.')+'</div>'+
