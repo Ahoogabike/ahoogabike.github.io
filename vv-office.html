@@ -1120,9 +1120,9 @@ function wzEl(){
   document.head.appendChild(st);
   return o;
 }
-function wzOpen(kind, ref, again){
-  var row = kind === 'bike' ? SP.rows.filter(function(x){ return x.so === ref; })[0]
-                            : PP.rows.filter(function(x){ return x.name === ref; })[0];
+function wzOpen(kind, ref, again, rowIn){
+  var row = rowIn || (kind === 'bike' ? SP.rows.filter(function(x){ return x.so === ref; })[0]
+                                     : PP.rows.filter(function(x){ return x.name === ref; })[0]);
   if(!row) return;
   WZ = { kind: kind, ref: ref, row: row, a: {}, hist: [], pv: null, busy: false, again: !!again };
   wzEl().style.display = 'block'; document.body.classList.add('wz-open');
@@ -1149,7 +1149,7 @@ function wzOpt(icon, title, sub, onclick, disabled){
 function wzPath(){
   var w = WZ.a.what;
   if(w === 'pallet') return ['what','pallets','ptype','height','kg','sum'];
-  if(w === 'box') return (WZ.row.customer ? ['what'] : ['what','barcodes']).concat(['boxes','size','kg','sum']);
+  if(w === 'box') return ((WZ.row.customer || WZ.row.closed) ? ['what'] : ['what','barcodes']).concat(['boxes','size','kg','sum']);
   if(w === 'bike') return (WZ.row.accessories && WZ.row.accessories.length) ? ['what','packed','acc','sum'] : ['what','packed','sum'];
   if(w === 'other') return ['what','other'];
   return ['what','x','x','x','sum'];
@@ -1338,8 +1338,8 @@ function hsCard(h, i){
   if(!h.replaced){
     if(h.label) btns += '<button class="btn" style="min-height:44px" onclick="hsLabel('+i+')">⬇ Label</button> ';
     if(h.trackingUrl) btns += '<a class="btn-ghost" style="min-height:44px;display:inline-flex;align-items:center" target="_blank" rel="noopener" href="'+esc(h.trackingUrl)+'">Track ↗</a> ';
-    btns += open ? '<button class="btn-ok" style="min-height:44px" onclick="hsAgain('+i+')">↻ Book again</button>'
-                 : '<span class="sub">Closed in Odoo: to book again, ask the office.</span>';
+    btns += '<button class="btn-ok" style="min-height:44px" onclick="hsAgain('+i+')">↻ Book again</button>'+
+            (open ? '' : ' <span class="sub">Closed in Odoo: you get a new label only.</span>');
   }
   return '<div class="card" style="'+(h.replaced?'opacity:.55;':'')+'border-left:6px solid '+(h.carrier==='DSV'?'#2f6fd0':'#c62828')+'">'+
     '<div style="font-weight:700;font-size:1.05em">'+esc(h.ref)+' · '+esc(h.carrier)+' '+esc(h.bookingId)+(h.replaced?' <span class="sub">(replaced)</span>':'')+'</div>'+
@@ -1355,11 +1355,13 @@ async function hsLabel(i){
 }
 function hsAgain(i){
   var h = HS.rows[i]; if(!h) return;
-  if(!confirm('Book '+h.ref+' again?\n\nThe new booking replaces '+h.carrier+' '+h.bookingId+'.\nThe old labels must come off the goods.')) return;
-  var row = hsRow(h); if(!row) return;
-  h.ref = h.kind === 'bike' ? row.so : row.name;
-  if(row && !row.booked) row.booked = { carrier: h.carrier, bookingId: h.bookingId };
-  wzOpen(h.kind, h.ref, true);
+  if(!confirm('Book '+h.ref+' again?\n\nThe new booking replaces '+h.carrier+' '+h.bookingId+'.\nThrow the old label away and stick the new one on.')) return;
+  var row = hsRow(h);
+  if(row){ h.ref = h.kind === 'bike' ? row.so : row.name; if(!row.booked) row.booked = { carrier: h.carrier, bookingId: h.bookingId }; }
+  /* Closed in Odoo: no list row any more, so a minimal one (new label only). */
+  else row = h.kind === 'bike' ? { so: h.ref, serial: h.serial, ready: true, accessories: null, closed: true, booked: { carrier: h.carrier, bookingId: h.bookingId } }
+                               : { name: h.ref, lines: [], closed: true, booked: { carrier: h.carrier, bookingId: h.bookingId } };
+  wzOpen(h.kind, h.ref, true, row);
 }
 window.hsLoad = hsLoad; window.hsLabel = hsLabel; window.hsAgain = hsAgain;
 
