@@ -349,6 +349,13 @@ function vvForget(){ try{ localStorage.removeItem(VV_KEY_STORE); }catch(e){} }
     <div class="row" style="margin-top:12px"><button class="btn" style="min-height:48px" onclick="hsLoad()">🕘 Show history</button></div>
   </div>
   <div id="hs-list"></div>
+  <div class="card" style="border-left:6px solid #2f6fd0">
+    <h2>Montagelijst → Odoo</h2>
+    <div class="sub">Bikes marked for pick-up in the montagelijst are created in Odoo every hour (07:00–18:00).
+      Tap to do it now, for example right after a bike was added.</div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="pk-go" style="min-height:48px" onclick="pkRun()">🔄 Read montagelijst now</button></div>
+    <div id="pk-out"></div>
+  </div>
 </section>
 
 
@@ -1320,6 +1327,20 @@ function hsAgain(i){
 }
 window.hsLoad = hsLoad; window.hsLabel = hsLabel; window.hsAgain = hsAgain;
 
+/* Run the montagelijst pick-up job now (10 Dec 2026), and show what it did. */
+async function pkRun(){
+  var b = document.getElementById('pk-go'), o = document.getElementById('pk-out');
+  if(b){ b.disabled = true; b.textContent = 'Reading… (up to a minute)'; }
+  try{
+    var r = await ibGet('/pickup-run');
+    var li = function(t, a){ return a && a.length ? '<div class="sub" style="margin-top:6px"><b>'+t+'</b><br>'+a.map(function(x){ return esc(typeof x === 'string' ? x : (x.serial||'')+(x.so?' · '+x.so:'')+(x.note?' · '+x.note:(x.error?' · '+x.error:(x.reason?' · '+x.reason:'')))); }).join('<br>')+'</div>' : ''; };
+    o.innerHTML = '<div class="note '+(r.errors && r.errors.length ? 'err' : 'ok')+'" style="margin-top:10px">'+
+      'Read '+(r.seen||0)+' rows · created '+(r.created||[]).length+' · validated '+(r.validated||[]).length+'</div>'+
+      li('Created in Odoo', r.created)+li('Validated', r.validated)+li('Not matched to an order', r.unmatched)+li('Errors', r.errors);
+  }catch(e){ o.innerHTML = '<div class="note err" style="margin-top:10px">'+esc(String(e.message||e))+'</div>'; }
+  if(b){ b.disabled = false; b.textContent = '🔄 Read montagelijst now'; }
+}
+window.pkRun = pkRun;
 window.ppLoad=ppLoad; window.ppShip=ppShip; window.ppBarcodes=ppBarcodes; window.ppLabelAgain=ppLabelAgain;
 
 
