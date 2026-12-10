@@ -1134,6 +1134,7 @@ function ppBarcodes(name){
    and the weight comes pre-filled from Odoo. Both carriers are asked to collect. */
 var WZ = null;
 var WZ_BOXES = [
+  { k:'ENV', t:'Envelope', d:'flat, up to 35 × 25 cm', l:35, w:25, h:5, env:true },
   { k:'S', t:'Small box', d:'30 × 20 × 15 cm', l:30, w:20, h:15 },
   { k:'M', t:'Standard parts box', d:'40 × 30 × 20 cm', l:40, w:30, h:20 },
   { k:'L', t:'Large box', d:'60 × 40 × 40 cm', l:60, w:40, h:40 },
@@ -1196,6 +1197,9 @@ function wzClose(reload){
 }
 function wzGo(step){ if(WZ.step) WZ.hist.push(WZ.step); WZ.step = step; wzRender(); }
 function wzBack(){ if(!WZ || WZ.busy) return; if(!WZ.hist.length){ wzClose(); return; } WZ.step = WZ.hist.pop(); wzRender(); }
+/* 10 Dec 2026: an envelope = one DPD parcel of fixed size, no size question. */
+function wzEnv(){ WZ.a.boxes = 1; WZ.a.size = 'ENV'; wzPick('what', 'envelope', (WZ.row.customer || WZ.row.closed) ? 'kg' : 'barcodes'); }
+window.wzEnv = wzEnv;
 function wzPick(key, val, next){ WZ.a[key] = val; wzGo(next); }
 function wzOpt(icon, title, sub, onclick, disabled){
   return '<button class="wz-opt" '+(disabled?'disabled':'onclick="'+onclick+'"')+'><span class="wz-i">'+icon+'</span><span><b>'+esc(title)+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></button>';
@@ -1203,6 +1207,7 @@ function wzOpt(icon, title, sub, onclick, disabled){
 function wzPath(){
   var w = WZ.a.what;
   if(w === 'pallet') return ((WZ.row.customer || WZ.row.closed) ? ['what'] : ['what','barcodes']).concat(['pallets','ptype','height','kg','sum']);
+  if(w === 'envelope') return ((WZ.row.customer || WZ.row.closed) ? ['what'] : ['what','barcodes']).concat(['kg','sum']);
   if(w === 'box') return ((WZ.row.customer || WZ.row.closed) ? ['what'] : ['what','barcodes']).concat(['boxes','size','kg','sum']);
   if(w === 'bike') return (WZ.row.accessories && WZ.row.accessories.length) ? ['what','packed','acc','sum'] : ['what','packed','sum'];
   if(w === 'other') return ['what','other'];
@@ -1228,13 +1233,14 @@ function wzRender(){
     h = '<h3>What do you want to ship?</h3><div class="wz-sub">'+esc(WZ.ref)+' → '+esc(dest)+'</div>'+
       wzOpt('🎁','A pallet', isBike ? 'Not for a bike order' : 'Goes with DSV · DSV collects it here', "wzPick('what','pallet','"+((r.customer||r.closed)?'pallets':'barcodes')+"')", isBike)+
       wzOpt('📦','A box (or a few boxes)', isBike ? 'Not for a bike order' : 'Goes with DPD · DPD collects it here', "wzPick('what','box','"+(r.customer?'boxes':'barcodes')+"')", isBike)+
+      wzOpt('✉️','An envelope', isBike ? 'Not for a bike order' : 'Small, flat things · goes with DPD · DPD collects it here', "wzEnv()", isBike)+
       wzOpt('🚲','A bike', isBike ? 'In its bike box · goes with DSV' : 'Not for a parts order', "wzPick('what','bike','packed')", !isBike)+
       (r.customer && !r.group ? wzOpt('🤝','Nothing: it already left another way', 'In the box with a bike, or picked up', "wzPick('what','other','other')") : '');
   } else if(s === 'barcodes'){
     h = '<h3>Are the barcode labels on the bags?</h3><div class="wz-sub">Brain Log scans one label per part when the box arrives. One bag per part, label on the bag.'+
       (r.group ? '<br><b>Combined:</b> one box per transfer, its own receiving label on that box. The pallet sheet (no barcode) goes on the outside of the pallet.' : '')+'</div>'+
       wzOpt('🖨️','No, print them now','Opens the label sheet', "ppBarcodes('"+esc(WZ.ref)+"')")+
-      wzOpt(WZ.a.what === 'pallet' ? '➡️' : '✅', WZ.a.what === 'pallet' ? 'Printed and stuck on: next' : 'Yes, every bag has its label', '', "wzGo('"+(WZ.a.what === 'pallet' ? 'pallets' : 'boxes')+"')");
+      wzOpt(WZ.a.what === 'pallet' ? '➡️' : '✅', WZ.a.what === 'pallet' ? 'Printed and stuck on: next' : 'Yes, every bag has its label', '', "wzGo('"+(WZ.a.what === 'pallet' ? 'pallets' : (WZ.a.what === 'envelope' ? 'kg' : 'boxes'))+"')");
   } else if(s === 'pallets' || s === 'boxes'){
     var pal = s === 'pallets', list = pal ? [1,2,3,4] : [1,2,3,4,5,6];
     h = '<h3>How many '+(pal?'pallets':'boxes')+'?</h3><div class="wz-sub">'+(pal?'Count each pallet that leaves.':'Count each box: each one gets its own DPD label.')+'</div>'+
@@ -1248,7 +1254,7 @@ function wzRender(){
       WZ_HEIGHTS.map(function(v){ return wzOpt('📏','Up to '+v+' cm', v===220?'Maximum for a truck':'', "wzPick('height',"+v+",'kg')"); }).join('');
   } else if(s === 'size'){
     h = '<h3>Which box size?</h3><div class="wz-sub">'+((a.boxes||1)>1?'If the boxes differ, pick the biggest one.':'Pick the closest size.')+'</div>'+
-      WZ_BOXES.map(function(b){ return wzOpt('📦', b.t, b.d, "wzPick('size','"+b.k+"','kg')"); }).join('');
+      WZ_BOXES.filter(function(b){ return !b.env; }).map(function(b){ return wzOpt('📦', b.t, b.d, "wzPick('size','"+b.k+"','kg')"); }).join('');
   } else if(s === 'kg'){
     if(!WZ.pv && !WZ.pvErr){
       o.innerHTML = '<div class="wz-in"><div class="wz-sub" style="margin-top:40px;text-align:center">Reading the weight from Odoo…</div></div>';
@@ -1290,8 +1296,9 @@ function wzRender(){
       o.innerHTML = '<div class="wz-in"><div class="wz-sub" style="margin-top:40px;text-align:center">Checking the addresses in Odoo…</div></div>';
       WZ.pvP.then(wzRender, wzRender); return;
     }
-    var C = a.what === 'box' ? 'DPD' : 'DSV', what;
+    var C = (a.what === 'box' || a.what === 'envelope') ? 'DPD' : 'DSV', what;
     if(a.what === 'pallet') what = a.pallets+' '+(a.ptype==='EUR'?'Euro pallet (120 × 80)':'big pallet (120 × 100)')+(a.pallets>1?'s':'')+', up to '+a.height+' cm high';
+    else if(a.what === 'envelope') what = '1 envelope (flat, up to 35 × 25 cm)';
     else if(a.what === 'box'){ var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0]; what = a.boxes+' × '+b.t.toLowerCase()+' ('+b.d+')'; }
     else { what = '1 bike in its bike box · '+esc(r.serial||'');
       var ac = r.accessories || [];
@@ -1341,7 +1348,7 @@ async function wzBook(){
     var lbl = '';
     if(j.labelBase64){ try{ var bin=atob(j.labelBase64), n=bin.length, buf=new Uint8Array(n); for(var i=0;i<n;i++) buf[i]=bin.charCodeAt(i);
       var url = URL.createObjectURL(new Blob([buf],{type:'application/pdf'}));
-      lbl = '<a class="wz-opt wz-go" style="text-decoration:none" href="'+url+'" target="_blank" download="'+C+'-'+esc(WZ.ref)+'.pdf"><span class="wz-i">🖨️</span><span><b>Open the '+C+' label</b><small style="opacity:.85">Print it and stick it on '+(a.what==='box'?(a.boxes>1?'each box (one label per box)':'the box'):(a.what==='pallet'?'the pallet':'the bike box'))+'</small></span></a>'; }catch(e){} }
+      lbl = '<a class="wz-opt wz-go" style="text-decoration:none" href="'+url+'" target="_blank" download="'+C+'-'+esc(WZ.ref)+'.pdf"><span class="wz-i">🖨️</span><span><b>Open the '+C+' label</b><small style="opacity:.85">Print it and stick it on '+(a.what==='envelope'?'the envelope':a.what==='box'?(a.boxes>1?'each box (one label per box)':'the box'):(a.what==='pallet'?'the pallet':'the bike box'))+'</small></span></a>'; }catch(e){} }
     else lbl = '<div class="wz-err">'+C+' gave no label PDF'+(j.draft?' (draft booking)':'')+'. Tell the office.</div>';
     WZ.doneHtml = '<h3>✓ Booked with '+C+'</h3><div class="wz-sub">'+C+' number <b>'+esc(j.bookingId||'')+'</b></div>'+coll+closeNote+lbl+
       (j.trackingUrl ? wzOpt('🔎','Track it','', "window.open('"+esc(j.trackingUrl)+"','_blank')") : '')+
