@@ -868,9 +868,16 @@ function spLabel(so, b64){
 async function spShip(so){
   var row = SP.rows.filter(function(x){ return x.so === so; })[0];
   if(!row) return;
-  var ok = confirm('Ship ' + row.serial + ' to ' + row.customer + '?\n\n' +
-                   'This books the shipment with DSV for real, closes the delivery in Odoo, ' +
-                   'raises the invoice and mails the customer.');
+  /* 10 Dec 2026: show both addresses from Odoo before anything is booked */
+  var pv;
+  try{ pv = await ibPost('/bike-ship', { so: so, preview: true }); }
+  catch(e){ spSay(esc(String(e.message||e)), 'err'); return; }
+  var ok = confirm('Ship ' + row.serial + ' (' + so + ') with DSV?\n\n' +
+                   'FROM (pickup):\n' + pv.from + '\n\n' +
+                   'TO (delivery):\n' + pv.to + '\n' +
+                   (pv.toPhone ? 'Phone: ' + pv.toPhone + '\n' : '') +
+                   '\nIf an address is wrong, press Cancel and tell the office.\n' +
+                   'OK books the shipment with DSV for real and closes the delivery in Odoo.');
   if(!ok) return;
 
   var btn = document.getElementById('sp-go-'+so);
@@ -911,16 +918,19 @@ function ppCard(r){
   /* Brain Log scans a barcode per part at arrival; a shop or customer does not. */
   var bc = r.customer ? '' : '<button class="btn" onclick="ppBarcodes(\''+nm+'\')">▦ '+(r.booked?'':'1. ')+'Barcode labels</button> ';
   if(r.booked){
-    foot = '<div class="sub" style="margin-top:10px">✓ DPD '+esc(r.booked.bookingId)+' booked '+esc(String(r.booked.at||'').slice(0,10))+' by '+esc(r.booked.by||'')+'</div>'+
+    foot = '<div class="sub" style="margin-top:10px">✓ '+esc(r.booked.carrier||'DPD')+' '+esc(r.booked.bookingId)+' booked '+esc(String(r.booked.at||'').slice(0,10))+' by '+esc(r.booked.by||'')+'</div>'+
       '<div class="row" style="margin-top:8px">'+bc+
-      (r.booked.label ? ' <button class="btn" onclick="ppLabelAgain(\''+nm+'\')">⬇ DPD label again</button>' : '')+
+      (r.booked.label ? ' <button class="btn" onclick="ppLabelAgain(\''+nm+'\')">⬇ '+esc(r.booked.carrier||'DPD')+' label again</button>' : '')+
       (r.booked.trackingUrl ? ' <a class="btn-ghost" target="_blank" rel="noopener" href="'+esc(r.booked.trackingUrl)+'">Track ↗</a>' : '')+
       (r.customer ? ' <button class="btn-ok" id="pp-close-'+nm+'" onclick="ppClose(\''+nm+'\', true)">✓ Close in Odoo</button>' : '')+'</div>';
   } else {
     foot = '<div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap;align-items:center">'+bc+
-      '<label class="sub">Parcels <input id="pp-n-'+nm+'" type="number" min="1" max="20" value="1" style="width:60px"></label>'+
+      '<label class="sub">Send with <select id="pp-c-'+nm+'" onchange="ppCarrier(\''+nm+'\')"><option value="dpd">DPD · boxes</option><option value="dsv">DSV · pallet</option></select></label>'+
+      '<span id="pp-dpd-'+nm+'"><label class="sub">Boxes <input id="pp-n-'+nm+'" type="number" min="1" max="20" value="1" style="width:60px"></label></span>'+
+      '<span id="pp-dsv-'+nm+'" style="display:none"><label class="sub">Pallets <input id="pp-pl-'+nm+'" type="number" min="1" max="6" value="1" style="width:55px"></label> '+
+        '<label class="sub">Height cm <input id="pp-h-'+nm+'" type="number" min="20" max="220" value="150" style="width:65px"></label></span>'+
       '<label class="sub">Total kg <input id="pp-kg-'+nm+'" type="number" min="0.5" step="0.5" value="'+(r.customer?2:5)+'" style="width:70px"></label>'+
-      '<button class="btn-ok" id="pp-go-'+nm+'" onclick="ppShip(\''+nm+'\')">✈ '+(r.customer?'':'2. ')+'Book DPD + label</button>'+
+      '<button class="btn-ok" id="pp-go-'+nm+'" onclick="ppShip(\''+nm+'\')">✈ '+(r.customer?'':'2. ')+'Book DPD + collection</button>'+
       (r.customer ? '<button class="btn-ghost" id="pp-close-'+nm+'" onclick="ppClose(\''+nm+'\')">Sent another way</button>' : '')+'</div>';
   }
   var dest = r.customer ? esc(r.to||'customer') : 'Brain Log';
@@ -947,31 +957,48 @@ async function ppClose(name, afterBooking){
   }catch(e){ if(btn){ btn.disabled=false; btn.textContent= afterBooking ? '✓ Close in Odoo' : 'Sent another way'; } ppSay(esc(String(e.message||e)), 'err'); }
 }
 window.ppClose = ppClose;
-function ppPdf(name, b64){
+function ppPdf(name, b64, carrier){ carrier = carrier || 'DPD';
   if(!b64) return '';
   try{ var bin=atob(b64), n=bin.length, buf=new Uint8Array(n); for(var i=0;i<n;i++) buf[i]=bin.charCodeAt(i);
     var url=URL.createObjectURL(new Blob([buf],{type:'application/pdf'}));
-    return '<div class="row" style="margin-top:10px"><a class="btn" href="'+url+'" target="_blank" download="DPD-'+esc(name)+'.pdf">⬇ DPD label PDF</a></div>';
+    return '<div class="row" style="margin-top:10px"><a class="btn" href="'+url+'" target="_blank" download="'+carrier+'-'+esc(name)+'.pdf">⬇ '+carrier+' label PDF</a></div>';
   }catch(e){ return ''; }
 }
 async function ppShip(name){
   var r = PP.rows.filter(function(x){ return x.name===name; })[0]; if(!r) return;
   var n = Number((document.getElementById('pp-n-'+name)||{}).value)||1, kg = Number((document.getElementById('pp-kg-'+name)||{}).value)||5;
-  if(!confirm('Book DPD for '+name+' to '+(r.customer ? (r.to||'the customer')+'\n'+(r.address||'') : 'Brain Log')+'?\n\n'+n+' parcel(s), '+kg+' kg in total.\nThis books the shipment with DPD for real.')) return;
+  var dsv = (document.getElementById('pp-c-'+name)||{}).value === 'dsv';
+  var pl = Number((document.getElementById('pp-pl-'+name)||{}).value)||1, h = Number((document.getElementById('pp-h-'+name)||{}).value)||150;
+  var C = dsv ? 'DSV' : 'DPD';
+  var dest = r.customer ? (r.to||'the customer')+'\n'+(r.address||'') : 'Brain Log';
+  if(!confirm('Book '+C+' for '+name+' to '+dest+'?\n\n'+(dsv ? pl+' pallet(s) 120×80×'+h+' cm' : n+' box(es)')+', '+kg+' kg in total.\n'+
+      'This books the shipment with '+C+' for real and asks '+C+' to come and collect it at Velovisie.')) return;
   var btn=document.getElementById('pp-go-'+name); if(btn){ btn.disabled=true; btn.textContent='Booking…'; }
-  try{ var j = await ibPost('/parts-ship', { pick:name, parcels:n, kg:kg });
+  try{ var j = await ibPost('/parts-ship', dsv ? { pick:name, carrier:'dsv', pallets:pl, heightCm:h, kg:kg } : { pick:name, parcels:n, kg:kg });
     var out=document.getElementById('pp-out-'+name);
-    if(out) out.innerHTML = '<div class="sub" style="margin-top:10px"><b>✓ DPD '+esc(j.bookingId)+(j.draft?' (draft)':'')+'</b></div>'+ppPdf(name, j.labelBase64)+
+    var coll = dsv ? '<div class="sub" style="margin-top:6px">DSV collects the pallet at Velovisie.</div>'
+      : (j.pickupDate ? '<div class="sub" style="margin-top:6px">DPD collection requested for <b>'+esc(j.pickupDate)+'</b>.</div>'
+                      : '<div class="sub" style="margin-top:6px;color:#c62828"><b>DPD did not accept the collection request.</b> Call DPD to have it collected. '+esc(j.pickupError||'')+'</div>');
+    if(out) out.innerHTML = '<div class="sub" style="margin-top:10px"><b>✓ '+C+' '+esc(j.bookingId)+(j.draft?' (draft)':'')+'</b></div>'+coll+ppPdf(name, j.labelBase64, C)+
       (j.trackingUrl?'<div class="row" style="margin-top:8px"><a class="btn-ghost" target="_blank" rel="noopener" href="'+esc(j.trackingUrl)+'">Track ↗</a></div>':'');
     if(btn) btn.remove();
     if(r.customer && j.closed){ var cb=document.getElementById('pp-close-'+name); if(cb) cb.remove(); }
-    ppSay('✓ '+esc(name)+' booked. Print the DPD label and put it on the box.'+
+    ppSay('✓ '+esc(name)+' booked. Print the '+C+' label and put it on the '+(dsv?'pallet':'box')+'.'+
       (r.customer ? (j.closed ? ' The delivery is closed in Odoo.' : ' <b>Not closed in Odoo:</b> '+esc(j.closeError||'')+' · fix it, then tap Close in Odoo.') : ''),
       r.customer && !j.closed ? 'err' : 'ok');
-  }catch(e){ if(btn){ btn.disabled=false; btn.textContent='✈ 2. Book DPD + label'; } ppSay(esc(String(e.message||e)), 'err'); }
+  }catch(e){ if(btn){ btn.disabled=false; ppCarrier(name); } ppSay(esc(String(e.message||e)), 'err'); }
 }
+function ppCarrier(name){
+  var r = PP.rows.filter(function(x){ return x.name===name; })[0];
+  var dsv = (document.getElementById('pp-c-'+name)||{}).value === 'dsv';
+  var a=document.getElementById('pp-dpd-'+name), b=document.getElementById('pp-dsv-'+name), kg=document.getElementById('pp-kg-'+name), btn=document.getElementById('pp-go-'+name);
+  if(a) a.style.display = dsv ? 'none' : ''; if(b) b.style.display = dsv ? '' : 'none';
+  if(kg && dsv && Number(kg.value) < 20) kg.value = 100;
+  if(btn) btn.textContent = '✈ '+(r && r.customer ? '' : '2. ')+'Book '+(dsv?'DSV':'DPD')+' + collection';
+}
+window.ppCarrier = ppCarrier;
 async function ppLabelAgain(name){
-  try{ var j = await ibGet('/parts-label?pick='+encodeURIComponent(name)); var out=document.getElementById('pp-out-'+name); if(out) out.innerHTML = ppPdf(name, j.labelBase64); }
+  try{ var j = await ibGet('/parts-label?pick='+encodeURIComponent(name)); var out=document.getElementById('pp-out-'+name); if(out) out.innerHTML = ppPdf(name, j.labelBase64, j.carrier); }
   catch(e){ ppSay(esc(String(e.message||e)), 'err'); }
 }
 /* Code 128 (set B) as SVG — the same code Brain Log scans at inbound (Odoo barcode = the SKU) */
