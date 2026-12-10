@@ -1222,7 +1222,7 @@ function wzRender(){
       '<div class="wz-sum">'+
         '<div><span>What</span>'+what+'</div>'+
         (a.kg ? '<div><span>Weight</span>'+a.kg+' kg in total</div>' : '')+
-        '<div><span>Carrier</span>'+C+' · '+(C==='DPD'?'DPD is asked to collect today (booked before 12:00) or the next working day':'DSV collects it here')+'</div>'+
+        '<div><span>Carrier</span>'+C+' · '+(C==='DPD'?'DPD is asked to collect the next working day':'DSV collects it here')+'</div>'+
         '<div><span>From (pickup)</span>'+esc((WZ.pv&&WZ.pv.from)||'?')+'</div>'+
         '<div><span>To</span>'+esc((WZ.pv&&WZ.pv.to)||'?')+((WZ.pv&&WZ.pv.toPhone)?' · '+esc(WZ.pv.toPhone):'')+'</div>'+
       '</div><div id="wz-msg"></div>'+

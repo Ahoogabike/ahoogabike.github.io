@@ -572,7 +572,7 @@ function detailHtml(d,id){
         <div class="cap">Sender = where DPD collects the parcel. Pre-filled with your warehouse; edit here if this shipment leaves from elsewhere.</div>
         <label class="chk"><input type="checkbox" id="pn-${id}" ${defs.predict?'checked':''}/> Send DPD <b>Predict</b> notification to recipient</label>
         <label class="chk"><input type="checkbox" id="ab-${id}"/> Submit as <b>final booking</b> (unchecked = draft in myDPD)</label>
-        <label class="chk"><input type="checkbox" id="pu-${id}" checked/> <b>Ask DPD to come and collect</b> at the ${isReturnP(d)?'customer':'sender address'} (today if booked before 12:00, else next working day). Untick only if this address has a regular daily DPD pickup.</label>
+        <label class="chk"><input type="checkbox" id="pu-${id}" checked/> <b>Ask DPD to come and collect</b> at the ${isReturnP(d)?'customer':'sender address'} (next working day: DPD does not collect the same day). Untick only if this address has a regular daily DPD pickup.</label>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn red sm bk-${id}" onclick="bookDelivery('${id}')">Book with DPD →</button></div>
         <div class="cap">Sizes in cm, weight in kg. Parcel size pre-filled from Odoo where available; falls back to your Settings defaults.</div>
         <div id="bk-out-${id}" style="margin-top:10px"></div></div>`;
