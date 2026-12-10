@@ -805,6 +805,14 @@ function spSay(html, kind){
 
 /* Accessories that leave with the bike (10 Dec 2026), from the Velovisie delivery in Odoo. */
 function spAcc(r){
+  var later = (r.accLater && r.accLater.length) ? '<div style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#e3f2fd">'+
+    '<div style="font-weight:700">📦 Sent separately by Brain Log to the customer</div>'+
+    r.accLater.map(function(x){ return '<div class="sub" style="margin-top:3px">'+x.qty+' × '+esc(x.name)+' <span style="opacity:.6">'+esc(x.code)+'</span></div>'; }).join('')+
+    '<div class="sub" style="margin-top:3px">Do not wait for these: ship the bike without them.</div></div>' : '';
+  if(later && r.accessories && !r.accessories.length) return '<div style="margin-top:8px;font-weight:700">🚲 Nothing to pack with the bike</div>' + later;
+  return spAccIn(r) + later;
+}
+function spAccIn(r){
   var a = r.accessories;
   if(a === null || a === undefined) return '<div class="sub" style="margin-top:8px">🧰 Accessories: unknown (no Velovisie delivery in Odoo). Ask the office.</div>';
   if(!a.length) return '<div style="margin-top:8px;font-weight:700">🚲 Bike only · no accessories</div>';
