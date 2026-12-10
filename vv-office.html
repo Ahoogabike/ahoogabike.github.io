@@ -327,9 +327,8 @@ function vvForget(){ try{ localStorage.removeItem(VV_KEY_STORE); }catch(e){} }
   <div class="card">
     <h2>Bikes to ship</h2>
     <div class="sub">Every finished bike still standing here that has a customer waiting for it.
-      Tap the one that is going: that books the DSV shipment, closes the delivery in Odoo with its
-      frame number, raises the invoice and mails the customer their tracking link. Then print the
-      label for the carton.</div>
+      Tap <b>Ship this</b> on the one that is going and answer the questions: that books DSV, closes the
+      delivery in Odoo, raises the invoice and mails the customer. Then print the label for the box.</div>
     <div class="row" style="margin-top:12px">
       <button class="btn" onclick="spLoad()">↻ Refresh</button>
     </div>
@@ -338,10 +337,8 @@ function vvForget(){ try{ localStorage.removeItem(VV_KEY_STORE); }catch(e){} }
   <div id="sp-list"><div class="card"><div class="sub">Loading…</div></div></div>
   <div class="card" style="border-left:6px solid #d9730d">
     <h2>Parts to ship</h2>
-    <div class="sub"><b>To Brain Log</b> (after-sales): 1. print the barcode labels: one per part, put all pieces of that part in one bag and stick the label on the bag
-      (Brain Log scans it at arrival), 2. pack and weigh, 3. enter boxes and kg, book DPD, print the DPD label for each box.<br>
-      <b>To a shop or customer</b>: pack and weigh, enter boxes and kg, book DPD and print the label. That also closes the delivery in Odoo.
-      If the parts leave another way (in the box with a bike, picked up), tap <b>Sent another way</b>.</div>
+    <div class="sub">Tap <b>Ship this</b> and answer the questions, one per screen. A pallet goes with DSV,
+      boxes go with DPD; both come to collect here. The weight is filled in from Odoo: check it.</div>
     <div id="pp-msg"></div>
   </div>
   <div id="pp-list"></div>
@@ -814,8 +811,8 @@ function spCard(r){
              esc(r.at || 'another site')+'.</div>';
   } else {
     foot = '<div class="row" style="margin-top:12px">'+
-             '<button class="btn-ok" id="sp-go-'+esc(r.so)+'" onclick="spShip(\''+esc(r.so)+'\')">'+
-               '✈ Book DSV and close the order</button>'+
+             '<button class="btn-ok" style="width:100%;min-height:52px;font-size:17px" id="sp-go-'+esc(r.so)+'" onclick="wzOpen(\'bike\',\''+esc(r.so)+'\')">'+
+               '🚀 Ship this</button>'+
            '</div>';
   }
   return '<div class="card">'+
@@ -924,14 +921,8 @@ function ppCard(r){
       (r.booked.trackingUrl ? ' <a class="btn-ghost" target="_blank" rel="noopener" href="'+esc(r.booked.trackingUrl)+'">Track ↗</a>' : '')+
       (r.customer ? ' <button class="btn-ok" id="pp-close-'+nm+'" onclick="ppClose(\''+nm+'\', true)">✓ Close in Odoo</button>' : '')+'</div>';
   } else {
-    foot = '<div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap;align-items:center">'+bc+
-      '<label class="sub">Send with <select id="pp-c-'+nm+'" onchange="ppCarrier(\''+nm+'\')"><option value="dpd">DPD · boxes</option><option value="dsv">DSV · pallet</option></select></label>'+
-      '<span id="pp-dpd-'+nm+'"><label class="sub">Boxes <input id="pp-n-'+nm+'" type="number" min="1" max="20" value="1" style="width:60px"></label></span>'+
-      '<span id="pp-dsv-'+nm+'" style="display:none"><label class="sub">Pallets <input id="pp-pl-'+nm+'" type="number" min="1" max="6" value="1" style="width:55px"></label> '+
-        '<label class="sub">Height cm <input id="pp-h-'+nm+'" type="number" min="20" max="220" value="150" style="width:65px"></label></span>'+
-      '<label class="sub">Total kg <input id="pp-kg-'+nm+'" type="number" min="0.5" step="0.5" value="'+(r.customer?2:5)+'" style="width:70px"></label>'+
-      '<button class="btn-ok" id="pp-go-'+nm+'" onclick="ppShip(\''+nm+'\')">✈ '+(r.customer?'':'2. ')+'Book DPD + collection</button>'+
-      (r.customer ? '<button class="btn-ghost" id="pp-close-'+nm+'" onclick="ppClose(\''+nm+'\')">Sent another way</button>' : '')+'</div>';
+    foot = '<div class="row" style="margin-top:12px">'+
+      '<button class="btn-ok" style="width:100%;min-height:52px;font-size:17px" id="pp-go-'+nm+'" onclick="wzOpen(\'parts\',\''+nm+'\')">🚀 Ship this</button></div>';
   }
   var dest = r.customer ? esc(r.to||'customer') : 'Brain Log';
   var sub2 = r.customer ? '<div class="sub" style="margin-top:4px">'+(r.origin?esc(r.origin)+' · ':'')+esc(r.address||'no address in Odoo')+'</div>' : '';
@@ -1022,6 +1013,221 @@ function ppBarcodes(name){
     '</div><script>window.onload=function(){window.print()}<\/script></body></html>';
   var w=window.open('','_blank'); if(!w){ ppSay('Allow pop-ups to print the barcode labels.','err'); return; } w.document.write(html); w.document.close();
 }
+/* ---------- Ship questionnaire (10 Dec 2026) ----------
+   One question per screen, answered by tapping. Velovisie never type a size or pick a
+   carrier by hand: what they ship decides the carrier (pallet or bike = DSV, box = DPD),
+   and the weight comes pre-filled from Odoo. Both carriers are asked to collect. */
+var WZ = null;
+var WZ_BOXES = [
+  { k:'S', t:'Small box', d:'30 × 20 × 15 cm', l:30, w:20, h:15 },
+  { k:'M', t:'Standard parts box', d:'40 × 30 × 20 cm', l:40, w:30, h:20 },
+  { k:'L', t:'Large box', d:'60 × 40 × 40 cm', l:60, w:40, h:40 },
+  { k:'XL', t:'Very large box', d:'80 × 60 × 50 cm', l:80, w:60, h:50 }
+];
+var WZ_HEIGHTS = [100, 150, 180, 220];
+function wzEl(){
+  var o = document.getElementById('wz');
+  if(o) return o;
+  o = document.createElement('div'); o.id = 'wz'; document.body.appendChild(o);
+  var st = document.createElement('style');
+  st.textContent =
+    '#wz{position:fixed;inset:0;z-index:9999;background:var(--bg,#f6f5f2);display:none;overflow-y:auto;-webkit-overflow-scrolling:touch}'+
+    '#wz .wz-in{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 24px)}'+
+    '#wz .wz-top{display:flex;align-items:center;gap:10px;margin-bottom:10px}'+
+    '#wz .wz-x{border:0;background:transparent;font-size:16px;padding:10px 6px;cursor:pointer;color:inherit}'+
+    '#wz .wz-ref{flex:1;font-weight:700;text-align:center;font-size:15px}'+
+    '#wz .wz-bar{height:6px;border-radius:3px;background:rgba(0,0,0,.08);overflow:hidden;margin-bottom:18px}'+
+    '#wz .wz-bar i{display:block;height:100%;background:#2e7d32;transition:width .2s}'+
+    '#wz h3{font-size:22px;line-height:1.25;margin:4px 0 6px}'+
+    '#wz .wz-sub{opacity:.75;font-size:15px;margin-bottom:16px;line-height:1.4}'+
+    '#wz .wz-opt{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;margin:0 0 10px;padding:14px 16px;border-radius:14px;border:2px solid rgba(0,0,0,.12);background:#fff;font-size:18px;text-align:left;cursor:pointer;color:inherit;font-family:inherit}'+
+    '#wz .wz-opt:active{transform:scale(.99)}'+
+    '#wz .wz-opt b{display:block}#wz .wz-opt small{display:block;opacity:.65;font-size:14px;font-weight:400;margin-top:2px}'+
+    '#wz .wz-opt .wz-i{font-size:28px;width:36px;text-align:center;flex:none}'+
+    '#wz .wz-opt[disabled]{opacity:.38;cursor:not-allowed}'+
+    '#wz .wz-go{background:#2e7d32;color:#fff;border-color:#2e7d32;justify-content:center;font-weight:700}'+
+    '#wz .wz-num{display:flex;align-items:center;justify-content:center;gap:10px;margin:10px 0 18px}'+
+    '#wz .wz-num button{width:64px;height:64px;border-radius:50%;border:2px solid rgba(0,0,0,.15);background:#fff;font-size:20px;font-weight:700;cursor:pointer;color:inherit}'+
+    '#wz .wz-num div{min-width:130px;text-align:center;font-size:40px;font-weight:800}'+
+    '#wz .wz-sum{background:#fff;border-radius:14px;padding:14px 16px;margin-bottom:14px;font-size:16px;line-height:1.45}'+
+    '#wz .wz-sum div{padding:6px 0;border-bottom:1px solid rgba(0,0,0,.06)}#wz .wz-sum div:last-child{border:0}'+
+    '#wz .wz-sum span{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;opacity:.55}'+
+    '#wz .wz-err{background:#fdecea;color:#b71c1c;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:15px}'+
+    '#wz .wz-ok{background:#e8f5e9;color:#1b5e20;border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:15px}'+
+    'body.wz-open{overflow:hidden}';
+  document.head.appendChild(st);
+  return o;
+}
+function wzOpen(kind, ref){
+  var row = kind === 'bike' ? SP.rows.filter(function(x){ return x.so === ref; })[0]
+                            : PP.rows.filter(function(x){ return x.name === ref; })[0];
+  if(!row) return;
+  WZ = { kind: kind, ref: ref, row: row, a: {}, hist: [], pv: null, busy: false };
+  wzEl().style.display = 'block'; document.body.classList.add('wz-open');
+  wzGo('what');
+  /* Look up addresses and weight in the background while they answer the first question. */
+  var path = kind === 'bike' ? '/bike-ship' : '/parts-ship';
+  var body = kind === 'bike' ? { so: ref, preview: true } : { pick: ref, preview: true };
+  WZ.pvP = ibPost(path, body).then(function(j){ if(WZ && WZ.ref === ref) WZ.pv = j; return j; })
+                            .catch(function(e){ if(WZ && WZ.ref === ref) WZ.pvErr = String(e.message||e); throw e; });
+  WZ.pvP.catch(function(){});
+}
+function wzClose(reload){
+  var o = document.getElementById('wz'); if(o){ o.style.display = 'none'; o.innerHTML = ''; }
+  document.body.classList.remove('wz-open');
+  var k = WZ && WZ.kind; WZ = null;
+  if(reload){ if(k === 'bike') spLoad(); else ppLoad(); }
+}
+function wzGo(step){ if(WZ.step) WZ.hist.push(WZ.step); WZ.step = step; wzRender(); }
+function wzBack(){ if(!WZ || WZ.busy) return; if(!WZ.hist.length){ wzClose(); return; } WZ.step = WZ.hist.pop(); wzRender(); }
+function wzPick(key, val, next){ WZ.a[key] = val; wzGo(next); }
+function wzOpt(icon, title, sub, onclick, disabled){
+  return '<button class="wz-opt" '+(disabled?'disabled':'onclick="'+onclick+'"')+'><span class="wz-i">'+icon+'</span><span><b>'+esc(title)+'</b>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></button>';
+}
+function wzPath(){
+  var w = WZ.a.what;
+  if(w === 'pallet') return ['what','pallets','ptype','height','kg','sum'];
+  if(w === 'box') return (WZ.row.customer ? ['what'] : ['what','barcodes']).concat(['boxes','size','kg','sum']);
+  if(w === 'bike') return ['what','packed','sum'];
+  if(w === 'other') return ['what','other'];
+  return ['what','x','x','x','sum'];
+}
+function wzKgDefault(){
+  var est = (WZ.pv && Number(WZ.pv.estKg)) || 0;
+  if(WZ.a.what === 'pallet'){ var n = WZ.a.pallets || 1; return Math.max(50, Math.ceil((est + 25 * n) / 10) * 10); }
+  var b = WZ.a.boxes || 1; return Math.max(1, Math.ceil((est + 0.5 * b) * 2) / 2);
+}
+function wzKgAdd(d){
+  var step = WZ.a.what === 'pallet' ? 10 : 0.5;
+  WZ.kg = Math.max(step, Math.round(((WZ.kg || 0) + d) / step) * step);
+  var el = document.getElementById('wz-kgv'); if(el) el.textContent = WZ.kg + ' kg';
+  var go = document.getElementById('wz-kggo'); if(go) go.innerHTML = '<span><b>✓ Confirm '+WZ.kg+' kg</b></span>';
+}
+function wzRender(){
+  var o = wzEl(), r = WZ.row, a = WZ.a, s = WZ.step, h = '';
+  var path = wzPath(), at = Math.max(0, path.indexOf(s)), pct = Math.round((at + 1) / path.length * 100);
+  var dest = WZ.kind === 'bike' ? r.customer : (r.customer ? (r.to || 'customer') : 'Brain Log');
+  if(s === 'what'){
+    var isBike = WZ.kind === 'bike';
+    h = '<h3>What do you want to ship?</h3><div class="wz-sub">'+esc(WZ.ref)+' → '+esc(dest)+'</div>'+
+      wzOpt('🎁','A pallet', isBike ? 'Not for a bike order' : 'Goes with DSV · DSV collects it here', "wzPick('what','pallet','pallets')", isBike)+
+      wzOpt('📦','A box (or a few boxes)', isBike ? 'Not for a bike order' : 'Goes with DPD · DPD collects it here', "wzPick('what','box','"+(r.customer?'boxes':'barcodes')+"')", isBike)+
+      wzOpt('🚲','A bike', isBike ? 'In its bike box · goes with DSV' : 'Not for a parts order', "wzPick('what','bike','packed')", !isBike)+
+      (r.customer ? wzOpt('🤝','Nothing: it already left another way', 'In the box with a bike, or picked up', "wzPick('what','other','other')") : '');
+  } else if(s === 'barcodes'){
+    h = '<h3>Are the barcode labels on the bags?</h3><div class="wz-sub">Brain Log scans one label per part when the box arrives. One bag per part, label on the bag.</div>'+
+      wzOpt('🖨️','No, print them now','Opens the label sheet', "ppBarcodes('"+esc(WZ.ref)+"')")+
+      wzOpt('✅','Yes, every bag has its label','', "wzGo('boxes')");
+  } else if(s === 'pallets' || s === 'boxes'){
+    var pal = s === 'pallets', list = pal ? [1,2,3,4] : [1,2,3,4,5,6];
+    h = '<h3>How many '+(pal?'pallets':'boxes')+'?</h3><div class="wz-sub">'+(pal?'Count each pallet that leaves.':'Count each box: each one gets its own DPD label.')+'</div>'+
+      list.map(function(n){ return wzOpt(pal?'🎁':'📦', n + ' ' + (pal ? (n===1?'pallet':'pallets') : (n===1?'box':'boxes')), '', "wzPick('"+s+"',"+n+",'"+(pal?'ptype':'size')+"')"); }).join('');
+  } else if(s === 'ptype'){
+    h = '<h3>Which pallet?</h3><div class="wz-sub">Look at the base of the pallet.</div>'+
+      wzOpt('🟫','Euro pallet','120 × 80 cm (the usual one)', "wzPick('ptype','EUR','height')")+
+      wzOpt('⬛','Big pallet','120 × 100 cm', "wzPick('ptype','PLL','height')");
+  } else if(s === 'height'){
+    h = '<h3>How high is it, goods included?</h3><div class="wz-sub">From the floor to the top of the load. Pick the next size up.</div>'+
+      WZ_HEIGHTS.map(function(v){ return wzOpt('📏','Up to '+v+' cm', v===220?'Maximum for a truck':'', "wzPick('height',"+v+",'kg')"); }).join('');
+  } else if(s === 'size'){
+    h = '<h3>Which box size?</h3><div class="wz-sub">'+((a.boxes||1)>1?'If the boxes differ, pick the biggest one.':'Pick the closest size.')+'</div>'+
+      WZ_BOXES.map(function(b){ return wzOpt('📦', b.t, b.d, "wzPick('size','"+b.k+"','kg')"); }).join('');
+  } else if(s === 'kg'){
+    if(!WZ.pv && !WZ.pvErr){
+      o.innerHTML = '<div class="wz-in"><div class="wz-sub" style="margin-top:40px;text-align:center">Reading the weight from Odoo…</div></div>';
+      WZ.pvP.then(wzRender, wzRender); return;
+    }
+    if(WZ.kgFor !== a.what + (a.pallets||a.boxes)){ WZ.kg = wzKgDefault(); WZ.kgFor = a.what + (a.pallets||a.boxes); }
+    var pal2 = a.what === 'pallet', st = pal2 ? 10 : 0.5, big = pal2 ? 50 : 5;
+    var known = WZ.pv && WZ.pv.estKg > 0;
+    h = '<h3>Total weight</h3><div class="wz-sub">'+(known
+          ? 'Worked out from the parts in Odoo'+(pal2?' plus 25 kg per pallet':' plus the packing')+'. Weigh it if you can, and correct it with − and +.'
+          : 'Odoo has no weight for these parts. Weigh it, then set the weight with − and +.')+
+        (WZ.pv && WZ.pv.unknownWeights > 0 && known ? ' Some parts have no weight in Odoo, so it may be more.' : '')+'</div>'+
+      '<div class="wz-num"><button onclick="wzKgAdd(-'+big+')">−'+big+'</button><button onclick="wzKgAdd(-'+st+')">−</button><div id="wz-kgv">'+WZ.kg+' kg</div><button onclick="wzKgAdd('+st+')">+</button><button onclick="wzKgAdd('+big+')">+'+big+'</button></div>'+
+      '<button class="wz-opt wz-go" id="wz-kggo" onclick="wzPick(\'kg\',WZ.kg,\'sum\')"><span><b>✓ Confirm '+WZ.kg+' kg</b></span></button>';
+  } else if(s === 'packed'){
+    h = '<h3>Is the bike packed in its bike box?</h3><div class="wz-sub">'+esc(r.serial||'')+' · '+esc(bkTitle(r))+'</div>'+
+      wzOpt('✅','Yes, packed and closed','Frame sticker visible on the box', "wzGo('sum')")+
+      wzOpt('⏳','Not yet','Pack it first, then come back', "wzClose()");
+  } else if(s === 'other'){
+    h = '<h3>Mark it as delivered?</h3><div class="wz-sub">'+esc(WZ.ref)+' for '+esc(dest)+' left Velovisie without a label of ours (in a bike box, or picked up). Nothing is booked. The delivery is closed in Odoo.</div>'+
+      '<div id="wz-msg"></div>'+
+      '<button class="wz-opt wz-go" id="wz-book" onclick="wzCloseOther()"><span><b>✓ Yes, it has left. Close it in Odoo</b></span></button>'+
+      wzOpt('↩','No, go back','', 'wzBack()');
+  } else if(s === 'sum'){
+    if(!WZ.pv && !WZ.pvErr){
+      o.innerHTML = '<div class="wz-in"><div class="wz-sub" style="margin-top:40px;text-align:center">Checking the addresses in Odoo…</div></div>';
+      WZ.pvP.then(wzRender, wzRender); return;
+    }
+    var C = a.what === 'box' ? 'DPD' : 'DSV', what;
+    if(a.what === 'pallet') what = a.pallets+' '+(a.ptype==='EUR'?'Euro pallet (120 × 80)':'big pallet (120 × 100)')+(a.pallets>1?'s':'')+', up to '+a.height+' cm high';
+    else if(a.what === 'box'){ var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0]; what = a.boxes+' × '+b.t.toLowerCase()+' ('+b.d+')'; }
+    else what = '1 bike in its bike box · '+esc(r.serial||'');
+    h = '<h3>Check and book</h3><div class="wz-sub">Read it once. If an address is wrong, do not book: tell the office.</div>'+
+      (WZ.pvErr ? '<div class="wz-err">'+esc(WZ.pvErr)+'</div>' : '')+
+      '<div class="wz-sum">'+
+        '<div><span>What</span>'+what+'</div>'+
+        (a.kg ? '<div><span>Weight</span>'+a.kg+' kg in total</div>' : '')+
+        '<div><span>Carrier</span>'+C+' · '+(C==='DPD'?'DPD is asked to collect today (booked before 12:00) or the next working day':'DSV collects it here')+'</div>'+
+        '<div><span>From (pickup)</span>'+esc((WZ.pv&&WZ.pv.from)||'?')+'</div>'+
+        '<div><span>To</span>'+esc((WZ.pv&&WZ.pv.to)||'?')+((WZ.pv&&WZ.pv.toPhone)?' · '+esc(WZ.pv.toPhone):'')+'</div>'+
+      '</div><div id="wz-msg"></div>'+
+      (WZ.pvErr ? wzOpt('↩','Go back','', 'wzBack()')
+        : '<button class="wz-opt wz-go" id="wz-book" onclick="wzBook()"><span><b>✈ Book '+C+' + collection</b></span></button>'+
+          wzOpt('✏️','Change something','Go back one question', 'wzBack()'));
+  } else if(s === 'done'){
+    h = WZ.doneHtml;
+  }
+  o.innerHTML = '<div class="wz-in"><div class="wz-top">'+
+      (s === 'done' ? '<span style="width:60px"></span>' : '<button class="wz-x" onclick="wzBack()">← Back</button>')+
+      '<div class="wz-ref">'+esc(WZ.ref)+'</div><button class="wz-x" onclick="wzClose('+(s==='done')+')">✕ Close</button></div>'+
+    '<div class="wz-bar"><i style="width:'+(s==='done'?100:pct)+'%"></i></div>'+h+'</div>';
+  o.scrollTop = 0;
+}
+async function wzBook(){
+  if(!WZ || WZ.busy) return;
+  var a = WZ.a, btn = document.getElementById('wz-book'), msg = document.getElementById('wz-msg');
+  WZ.busy = true; if(btn){ btn.disabled = true; btn.innerHTML = '<span><b>Booking… do not close</b></span>'; }
+  try{
+    var j, C;
+    if(a.what === 'bike'){ C = 'DSV'; j = await ibPost('/bike-ship', { so: WZ.ref }); }
+    else if(a.what === 'pallet'){ C = 'DSV'; j = await ibPost('/parts-ship', { pick: WZ.ref, carrier: 'dsv', pallets: a.pallets, palletType: a.ptype, heightCm: a.height, kg: a.kg }); }
+    else { C = 'DPD'; var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0];
+      j = await ibPost('/parts-ship', { pick: WZ.ref, parcels: a.boxes, kg: a.kg, box: { length: b.l, width: b.w, height: b.h } }); }
+    var coll = C === 'DSV' ? '<div class="wz-ok">DSV will come to collect it at Velovisie.</div>'
+      : (j.pickupDate ? '<div class="wz-ok">DPD will come to collect on <b>'+esc(j.pickupDate)+'</b>.</div>'
+                      : '<div class="wz-err"><b>DPD did not accept the collection.</b> Call DPD so they come to collect it. '+esc(j.pickupError||'')+'</div>');
+    var bad = (j.steps||[]).filter(function(x){ return !x.ok; });
+    var closeNote = (WZ.row.customer && j.closed === false) ? '<div class="wz-err">Booked, but not closed in Odoo: '+esc(j.closeError||'')+'. Tell the office.</div>'
+      : (bad.length ? '<div class="wz-err">Booked, but '+bad.length+' step(s) did not go through. The office can see them on the order.</div>' : '');
+    var lbl = '';
+    if(j.labelBase64){ try{ var bin=atob(j.labelBase64), n=bin.length, buf=new Uint8Array(n); for(var i=0;i<n;i++) buf[i]=bin.charCodeAt(i);
+      var url = URL.createObjectURL(new Blob([buf],{type:'application/pdf'}));
+      lbl = '<a class="wz-opt wz-go" style="text-decoration:none" href="'+url+'" target="_blank" download="'+C+'-'+esc(WZ.ref)+'.pdf"><span class="wz-i">🖨️</span><span><b>Open the '+C+' label</b><small style="opacity:.85">Print it and stick it on '+(a.what==='box'?(a.boxes>1?'each box (one label per box)':'the box'):(a.what==='pallet'?'the pallet':'the bike box'))+'</small></span></a>'; }catch(e){} }
+    else lbl = '<div class="wz-err">'+C+' gave no label PDF'+(j.draft?' (draft booking)':'')+'. Tell the office.</div>';
+    WZ.doneHtml = '<h3>✓ Booked with '+C+'</h3><div class="wz-sub">'+C+' number <b>'+esc(j.bookingId||'')+'</b></div>'+coll+closeNote+lbl+
+      (j.trackingUrl ? wzOpt('🔎','Track it','', "window.open('"+esc(j.trackingUrl)+"','_blank')") : '')+
+      wzOpt('✔️','Done','Back to the list', 'wzClose(true)');
+    WZ.busy = false; wzGo('done');
+  }catch(e){
+    WZ.busy = false;
+    if(btn){ btn.disabled = false; btn.innerHTML = '<span><b>✈ Try again</b></span>'; }
+    if(msg) msg.innerHTML = '<div class="wz-err">'+esc(String(e.message||e))+'</div>';
+  }
+}
+async function wzCloseOther(){
+  if(!WZ || WZ.busy) return;
+  var btn = document.getElementById('wz-book'), msg = document.getElementById('wz-msg');
+  WZ.busy = true; if(btn){ btn.disabled = true; btn.innerHTML = '<span><b>Closing…</b></span>'; }
+  try{ await ibPost('/parts-ship', { pick: WZ.ref, mode: 'close' });
+    WZ.doneHtml = '<h3>✓ Closed in Odoo</h3><div class="wz-sub">'+esc(WZ.ref)+' is marked as delivered.</div>'+wzOpt('✔️','Done','Back to the list', 'wzClose(true)');
+    WZ.busy = false; wzGo('done');
+  }catch(e){ WZ.busy = false; if(btn){ btn.disabled = false; btn.innerHTML = '<span><b>Try again</b></span>'; } if(msg) msg.innerHTML = '<div class="wz-err">'+esc(String(e.message||e))+'</div>'; }
+}
+window.wzOpen = wzOpen; window.wzClose = wzClose; window.wzBack = wzBack; window.wzPick = wzPick; window.wzGo = wzGo;
+window.wzKgAdd = wzKgAdd; window.wzBook = wzBook; window.wzCloseOther = wzCloseOther;
+
 window.ppLoad=ppLoad; window.ppShip=ppShip; window.ppBarcodes=ppBarcodes; window.ppLabelAgain=ppLabelAgain;
 
 
