@@ -346,7 +346,7 @@ function vvForget(){ try{ localStorage.removeItem(VV_KEY_STORE); }catch(e){} }
     <h2>History · booked</h2>
     <div class="sub">Everything booked from this app, newest first. Open a label again, track it, or <b>Book again</b> if something went wrong
       (the new booking replaces the old one: remove the old labels).</div>
-    <div class="row" style="margin-top:12px"><button class="btn" style="min-height:48px" onclick="hsLoad()">🕘 Show history</button></div>
+    <div class="row" style="margin-top:12px"><button class="btn" style="min-height:48px" id="hs-btn" onclick="hsToggle()">🕘 Show history</button></div>
   </div>
   <div id="hs-list"></div>
   <div class="card" style="border-left:6px solid #2f6fd0">
@@ -1382,6 +1382,13 @@ window.wzKgAdd = wzKgAdd; window.wzBook = wzBook; window.wzCloseOther = wzCloseO
 
 /* ---------- history: everything booked from this app (10 Dec 2026) ---------- */
 var HS = { rows: [] };
+/* 10 Dec 2026: the same button hides the history again. */
+function hsToggle(){
+  var box = document.getElementById('hs-list'), btn = document.getElementById('hs-btn');
+  if(box && box.innerHTML){ box.innerHTML = ''; if(btn) btn.textContent = '🕘 Show history'; return; }
+  if(btn) btn.textContent = '✕ Hide history';
+  hsLoad();
+}
 async function hsLoad(){
   var box = document.getElementById('hs-list'); if(!box) return;
   box.innerHTML = '<div class="card"><div class="sub">Loading…</div></div>';
