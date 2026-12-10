@@ -1323,8 +1323,15 @@ async function hsLoad(){
     box.innerHTML = HS.rows.map(hsCard).join('');
   }catch(e){ box.innerHTML = '<div class="card"><div class="sub">'+esc(String(e.message||e))+'</div></div>'; }
 }
+/* The server keeps references in capitals (BRAIN/VVIN/00014); match the list case-insensitively and use its spelling. */
+function hsRow(h){
+  var u = String(h.ref||'').toUpperCase();
+  return h.kind === 'bike' ? SP.rows.filter(function(r){ return String(r.so).toUpperCase() === u && r.ready; })[0]
+                           : PP.rows.filter(function(r){ return String(r.name).toUpperCase() === u; })[0];
+}
 function hsCard(h, i){
-  var open = h.kind === 'bike' ? SP.rows.some(function(r){ return r.so === h.ref && r.ready; }) : PP.rows.some(function(r){ return r.name === h.ref; });
+  var row = hsRow(h), open = !!row;
+  if(row) h.ref = h.kind === 'bike' ? row.so : row.name;
   var what = h.kind === 'bike' ? '🚲 Bike '+esc(h.serial||'') : (h.pallets ? '🎁 '+h.pallets+' pallet(s)' : '📦 '+(h.parcels||1)+' box(es)');
   var when = String(h.at||'').slice(0,16).replace('T',' ');
   var btns = '';
@@ -1349,7 +1356,8 @@ async function hsLabel(i){
 function hsAgain(i){
   var h = HS.rows[i]; if(!h) return;
   if(!confirm('Book '+h.ref+' again?\n\nThe new booking replaces '+h.carrier+' '+h.bookingId+'.\nThe old labels must come off the goods.')) return;
-  var row = h.kind === 'bike' ? SP.rows.filter(function(r){ return r.so === h.ref; })[0] : PP.rows.filter(function(r){ return r.name === h.ref; })[0];
+  var row = hsRow(h); if(!row) return;
+  h.ref = h.kind === 'bike' ? row.so : row.name;
   if(row && !row.booked) row.booked = { carrier: h.carrier, bookingId: h.bookingId };
   wzOpen(h.kind, h.ref, true);
 }
