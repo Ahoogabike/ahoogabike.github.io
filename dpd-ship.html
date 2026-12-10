@@ -572,6 +572,7 @@ function detailHtml(d,id){
         <div class="cap">Sender = where DPD collects the parcel. Pre-filled with your warehouse; edit here if this shipment leaves from elsewhere.</div>
         <label class="chk"><input type="checkbox" id="pn-${id}" ${defs.predict?'checked':''}/> Send DPD <b>Predict</b> notification to recipient</label>
         <label class="chk"><input type="checkbox" id="ab-${id}"/> Submit as <b>final booking</b> (unchecked = draft in myDPD)</label>
+        <label class="chk"><input type="checkbox" id="pu-${id}" checked/> <b>Ask DPD to come and collect</b> at the ${isReturnP(d)?'customer':'sender address'} (today if booked before 12:00, else next working day). Untick only if this address has a regular daily DPD pickup.</label>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn red sm bk-${id}" onclick="bookDelivery('${id}')">Book with DPD →</button></div>
         <div class="cap">Sizes in cm, weight in kg. Parcel size pre-filled from Odoo where available; falls back to your Settings defaults.</div>
         <div id="bk-out-${id}" style="margin-top:10px"></div></div>`;
@@ -599,6 +600,7 @@ async function bookDelivery(id){
       reference: ($('rf-'+id)?.value||d.name).trim(),
       autobook: !!$('ab-'+id)?.checked,
       isReturn: isReturnP(d)||undefined,
+      pickup: { requested: !!$('pu-'+id)?.checked },   /* 10 Dec 2026: DPD only collects where it is asked to */
       service: defs.service,
       cargoDesc: (soOf(d)||'Accessories / spare parts').slice(0,35),
       sender: (sender.street||sender.city||sender.zip||sender.name)?sender:undefined,
@@ -635,7 +637,10 @@ async function bookDelivery(id){
     const body='DPD parcel booked (sent). Parcel no: '+String(parcelNo)+(trackingUrl?'. Tracking: '+trackingUrl:'');
     try{ await odoo('stock.picking','message_post',[[d.id]],{body,message_type:'comment',subtype_xmlid:'mail.mt_note'}); }catch(e){}
     d.carrier_tracking_ref=String(parcelNo);
-    out.innerHTML='<div class="alert ok">✓ <b>Sent to DPD.</b> Parcel <b>'+esc(String(parcelNo))+'</b>.'+esc(labelMsg)+'</div>'
+    const pickMsg = res.pickupDate ? '<div class="alert ok">🚚 DPD collection requested for <b>'+esc(res.pickupDate)+'</b>.</div>'
+      : (payload.pickup.requested ? '<div class="alert err"><b>DPD did not accept the collection request</b>: call DPD so they come to collect it. '+esc(res.pickupError||'')+'</div>' : '');
+    try{ if(payload.pickup.requested) await odoo('stock.picking','message_post',[[d.id]],{body: res.pickupDate ? 'DPD collection requested for '+res.pickupDate+'.' : 'DPD did NOT accept the collection request: call DPD. '+(res.pickupError||''),message_type:'comment',subtype_xmlid:'mail.mt_note'}); }catch(e){}
+    out.innerHTML=pickMsg+'<div class="alert ok">✓ <b>Sent to DPD.</b> Parcel <b>'+esc(String(parcelNo))+'</b>.'+esc(labelMsg)+'</div>'
       +(trackingUrl?'<div class="kvline"><span>Tracking link</span><a class="link" href="'+esc(trackingUrl)+'" target="_blank">'+esc(trackingUrl)+'</a></div>':'')
       +'<div class="kvline"><span>Send to client</span><span class="mono">'+esc(String(parcelNo))+'</span></div>';
     renderDeliveries();
@@ -686,7 +691,7 @@ async function returnLabel(id){
   const p=d.partner||{}; const cc=Array.isArray(p.country_id)?(_ccache[p.country_id[0]]||''):''; const defs=getDefaults();
   const out=$('bk-out-'+id); if(out) out.innerHTML='<div class="info"><span class="spin"></span> Creating return parcel…</div>';
   try{
-    const payload={ reference:'RET-'+d.name, isReturn:true, autobook:true, service:defs.service,
+    const payload={ reference:'RET-'+d.name, isReturn:true, autobook:true, service:defs.service, pickup:{ requested:true },
       parcels:[{ weight:num(d.weight||0)||defs.weight, length:defs.length, width:defs.width, height:defs.height, content:('Return '+(soOf(d)||'')).slice(0,35) }],
       cargoDesc:('Return '+(soOf(d)||'')).slice(0,35),
       recipient:{ name:Array.isArray(d.partner_id)?d.partner_id[1]:'', street:p.street||'', zip:p.zip||'', city:p.city||'', countryCode:cc, phone:p.phone||'', mobile:p.mobile||'', email:p.email||'' } };
@@ -695,7 +700,9 @@ async function returnLabel(id){
     const parcelNo=res.parcelNumber||res.trackingNumber||res.bookingId;
     if(res.labelBase64) openPdf(res.labelBase64,'DPD-return-'+parcelNo);
     try{ await odoo('stock.picking','message_post',[[d.id]],{body:'DPD RETURN label created. Return parcel no: '+parcelNo,message_type:'comment',subtype_xmlid:'mail.mt_note'}); }catch(e){}
-    if(out) out.innerHTML='<div class="alert ok">✓ Return parcel <b>'+esc(String(parcelNo))+'</b> created'+(res.labelBase64?' — label opened in a new tab.':' (label not ready yet — use Print label shortly).')+'</div>';
+    if(out) out.innerHTML=(res.pickupDate ? '<div class="alert ok">🚚 DPD will collect at the customer on <b>'+esc(res.pickupDate)+'</b>: send them the label to stick on.</div>'
+        : '<div class="alert err"><b>DPD did not accept the collection at the customer</b>: the customer must drop it at a DPD Pickup point, or call DPD. '+esc(res.pickupError||'')+'</div>')+
+      '<div class="alert ok">✓ Return parcel <b>'+esc(String(parcelNo))+'</b> created'+(res.labelBase64?' — label opened in a new tab.':' (label not ready yet — use Print label shortly).')+'</div>';
   }catch(e){ if(out) out.innerHTML='<div class="alert err">Return label: '+esc(e.message)+'</div>'; }
 }
 
