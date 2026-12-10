@@ -342,6 +342,13 @@ function vvForget(){ try{ localStorage.removeItem(VV_KEY_STORE); }catch(e){} }
     <div id="pp-msg"></div>
   </div>
   <div id="pp-list"></div>
+  <div class="card" style="border-left:6px solid #777">
+    <h2>History · booked</h2>
+    <div class="sub">Everything booked from this app, newest first. Open a label again, track it, or <b>Book again</b> if something went wrong
+      (the new booking replaces the old one: remove the old labels).</div>
+    <div class="row" style="margin-top:12px"><button class="btn" style="min-height:48px" onclick="hsLoad()">🕘 Show history</button></div>
+  </div>
+  <div id="hs-list"></div>
 </section>
 
 
@@ -828,12 +835,13 @@ async function spLoad(){
   box.innerHTML = '<div class="card"><div class="sub">Loading…</div></div>';
   try{
     SP.rows = await ibGet('/bikes-out');
-    if(!SP.rows.length){
+    var open = SP.rows.filter(function(r){ return !(r.booked && r.booked.bookingId); });
+    if(!open.length){
       box.innerHTML = '<div class="card"><div class="sub">No bike is waiting for a customer. '+
         'A bike appears here once its frame serial is written against a sales order.</div></div>';
       return;
     }
-    box.innerHTML = SP.rows.map(spCard).join("");
+    box.innerHTML = open.map(spCard).join("");
   }catch(e){
     box.innerHTML = '<div class="card"><div class="sub">'+esc(String(e.message||e))+'</div></div>';
   }
@@ -932,7 +940,8 @@ function ppCard(r){
 async function ppLoad(){
   var box=document.getElementById('pp-list'); if(!box) return;
   try{ PP.rows = await ibGet('/parts-out');
-    box.innerHTML = PP.rows.length ? PP.rows.map(ppCard).join('') : '<div class="card"><div class="sub">No parts to ship.</div></div>';
+    var open = PP.rows.filter(function(r){ return !r.booked; });
+    box.innerHTML = open.length ? open.map(ppCard).join('') : '<div class="card"><div class="sub">No parts to ship. Booked ones are in <b>History</b> below.</div></div>';
   }catch(e){ box.innerHTML='<div class="card"><div class="sub">'+esc(String(e.message||e))+'</div></div>'; }
 }
 /* Customer parts that left without our DPD booking (in a bike box, picked up),
@@ -1058,16 +1067,16 @@ function wzEl(){
   document.head.appendChild(st);
   return o;
 }
-function wzOpen(kind, ref){
+function wzOpen(kind, ref, again){
   var row = kind === 'bike' ? SP.rows.filter(function(x){ return x.so === ref; })[0]
                             : PP.rows.filter(function(x){ return x.name === ref; })[0];
   if(!row) return;
-  WZ = { kind: kind, ref: ref, row: row, a: {}, hist: [], pv: null, busy: false };
+  WZ = { kind: kind, ref: ref, row: row, a: {}, hist: [], pv: null, busy: false, again: !!again };
   wzEl().style.display = 'block'; document.body.classList.add('wz-open');
   wzGo('what');
   /* Look up addresses and weight in the background while they answer the first question. */
   var path = kind === 'bike' ? '/bike-ship' : '/parts-ship';
-  var body = kind === 'bike' ? { so: ref, preview: true } : { pick: ref, preview: true };
+  var body = kind === 'bike' ? { so: ref, preview: true, again: !!again } : { pick: ref, preview: true, again: !!again };
   WZ.pvP = ibPost(path, body).then(function(j){ if(WZ && WZ.ref === ref) WZ.pv = j; return j; })
                             .catch(function(e){ if(WZ && WZ.ref === ref) WZ.pvErr = String(e.message||e); throw e; });
   WZ.pvP.catch(function(){});
@@ -1076,7 +1085,7 @@ function wzClose(reload){
   var o = document.getElementById('wz'); if(o){ o.style.display = 'none'; o.innerHTML = ''; }
   document.body.classList.remove('wz-open');
   var k = WZ && WZ.kind; WZ = null;
-  if(reload){ if(k === 'bike') spLoad(); else ppLoad(); }
+  if(reload){ if(k === 'bike') spLoad(); else ppLoad(); if(document.querySelector('#hs-list .card')) setTimeout(hsLoad, 400); }
 }
 function wzGo(step){ if(WZ.step) WZ.hist.push(WZ.step); WZ.step = step; wzRender(); }
 function wzBack(){ if(!WZ || WZ.busy) return; if(!WZ.hist.length){ wzClose(); return; } WZ.step = WZ.hist.pop(); wzRender(); }
@@ -1164,7 +1173,8 @@ function wzRender(){
     if(a.what === 'pallet') what = a.pallets+' '+(a.ptype==='EUR'?'Euro pallet (120 × 80)':'big pallet (120 × 100)')+(a.pallets>1?'s':'')+', up to '+a.height+' cm high';
     else if(a.what === 'box'){ var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0]; what = a.boxes+' × '+b.t.toLowerCase()+' ('+b.d+')'; }
     else what = '1 bike in its bike box · '+esc(r.serial||'');
-    h = '<h3>Check and book</h3><div class="wz-sub">Read it once. If an address is wrong, do not book: tell the office.</div>'+
+    h = '<h3>'+(WZ.again?'Check and book again':'Check and book')+'</h3><div class="wz-sub">Read it once. If an address is wrong, do not book: tell the office.</div>'+
+      (WZ.again && WZ.row.booked ? '<div class="wz-err">This replaces '+esc(WZ.row.booked.carrier||'DPD')+' '+esc(WZ.row.booked.bookingId)+'. Take the old labels off before the new ones go on.</div>' : '')+
       (WZ.pvErr ? '<div class="wz-err">'+esc(WZ.pvErr)+'</div>' : '')+
       '<div class="wz-sum">'+
         '<div><span>What</span>'+what+'</div>'+
@@ -1191,10 +1201,11 @@ async function wzBook(){
   WZ.busy = true; if(btn){ btn.disabled = true; btn.innerHTML = '<span><b>Booking… do not close</b></span>'; }
   try{
     var j, C;
-    if(a.what === 'bike'){ C = 'DSV'; j = await ibPost('/bike-ship', { so: WZ.ref }); }
-    else if(a.what === 'pallet'){ C = 'DSV'; j = await ibPost('/parts-ship', { pick: WZ.ref, carrier: 'dsv', pallets: a.pallets, palletType: a.ptype, heightCm: a.height, kg: a.kg }); }
+    var ag = WZ.again || undefined;
+    if(a.what === 'bike'){ C = 'DSV'; j = await ibPost('/bike-ship', { so: WZ.ref, again: ag }); }
+    else if(a.what === 'pallet'){ C = 'DSV'; j = await ibPost('/parts-ship', { pick: WZ.ref, carrier: 'dsv', pallets: a.pallets, palletType: a.ptype, heightCm: a.height, kg: a.kg, again: ag }); }
     else { C = 'DPD'; var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0];
-      j = await ibPost('/parts-ship', { pick: WZ.ref, parcels: a.boxes, kg: a.kg, box: { length: b.l, width: b.w, height: b.h } }); }
+      j = await ibPost('/parts-ship', { pick: WZ.ref, parcels: a.boxes, kg: a.kg, box: { length: b.l, width: b.w, height: b.h }, again: ag }); }
     var coll = C === 'DSV' ? '<div class="wz-ok">DSV will come to collect it at Velovisie.</div>'
       : (j.pickupDate ? '<div class="wz-ok">DPD will come to collect on <b>'+esc(j.pickupDate)+'</b>.</div>'
                       : '<div class="wz-err"><b>DPD did not accept the collection.</b> Call DPD so they come to collect it. '+esc(j.pickupError||'')+'</div>');
@@ -1227,6 +1238,51 @@ async function wzCloseOther(){
 }
 window.wzOpen = wzOpen; window.wzClose = wzClose; window.wzBack = wzBack; window.wzPick = wzPick; window.wzGo = wzGo;
 window.wzKgAdd = wzKgAdd; window.wzBook = wzBook; window.wzCloseOther = wzCloseOther;
+
+/* ---------- history: everything booked from this app (10 Dec 2026) ---------- */
+var HS = { rows: [] };
+async function hsLoad(){
+  var box = document.getElementById('hs-list'); if(!box) return;
+  box.innerHTML = '<div class="card"><div class="sub">Loading…</div></div>';
+  try{
+    var res = await Promise.all([ibGet('/ship-history'), PP.rows.length ? PP.rows : ibGet('/parts-out').then(function(x){ PP.rows = x; return x; }),
+                                 SP.rows.length ? SP.rows : ibGet('/bikes-out').then(function(x){ SP.rows = x; return x; })]);
+    HS.rows = res[0];
+    if(!HS.rows.length){ box.innerHTML = '<div class="card"><div class="sub">Nothing booked yet.</div></div>'; return; }
+    box.innerHTML = HS.rows.map(hsCard).join('');
+  }catch(e){ box.innerHTML = '<div class="card"><div class="sub">'+esc(String(e.message||e))+'</div></div>'; }
+}
+function hsCard(h, i){
+  var open = h.kind === 'bike' ? SP.rows.some(function(r){ return r.so === h.ref && r.ready; }) : PP.rows.some(function(r){ return r.name === h.ref; });
+  var what = h.kind === 'bike' ? '🚲 Bike '+esc(h.serial||'') : (h.pallets ? '🎁 '+h.pallets+' pallet(s)' : '📦 '+(h.parcels||1)+' box(es)');
+  var when = String(h.at||'').slice(0,16).replace('T',' ');
+  var btns = '';
+  if(!h.replaced){
+    if(h.label) btns += '<button class="btn" style="min-height:44px" onclick="hsLabel('+i+')">⬇ Label</button> ';
+    if(h.trackingUrl) btns += '<a class="btn-ghost" style="min-height:44px;display:inline-flex;align-items:center" target="_blank" rel="noopener" href="'+esc(h.trackingUrl)+'">Track ↗</a> ';
+    btns += open ? '<button class="btn-ok" style="min-height:44px" onclick="hsAgain('+i+')">↻ Book again</button>'
+                 : '<span class="sub">Closed in Odoo: to book again, ask the office.</span>';
+  }
+  return '<div class="card" style="'+(h.replaced?'opacity:.55;':'')+'border-left:6px solid '+(h.carrier==='DSV'?'#2f6fd0':'#c62828')+'">'+
+    '<div style="font-weight:700;font-size:1.05em">'+esc(h.ref)+' · '+esc(h.carrier)+' '+esc(h.bookingId)+(h.replaced?' <span class="sub">(replaced)</span>':'')+'</div>'+
+    '<div class="sub" style="margin-top:4px">'+what+(h.kg?' · '+h.kg+' kg':'')+' · '+esc(when)+' · '+esc(h.by)+'</div>'+
+    (btns ? '<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap;align-items:center">'+btns+'</div>' : '')+
+    '<div id="hs-out-'+i+'"></div></div>';
+}
+async function hsLabel(i){
+  var h = HS.rows[i]; if(!h) return;
+  try{ var j = await ibGet('/parts-label?'+(h.kind==='bike'?'so=':'pick=')+encodeURIComponent(h.ref));
+    var out = document.getElementById('hs-out-'+i); if(out) out.innerHTML = ppPdf(h.ref, j.labelBase64, j.carrier||h.carrier);
+  }catch(e){ alert(String(e.message||e)); }
+}
+function hsAgain(i){
+  var h = HS.rows[i]; if(!h) return;
+  if(!confirm('Book '+h.ref+' again?\n\nThe new booking replaces '+h.carrier+' '+h.bookingId+'.\nThe old labels must come off the goods.')) return;
+  var row = h.kind === 'bike' ? SP.rows.filter(function(r){ return r.so === h.ref; })[0] : PP.rows.filter(function(r){ return r.name === h.ref; })[0];
+  if(row && !row.booked) row.booked = { carrier: h.carrier, bookingId: h.bookingId };
+  wzOpen(h.kind, h.ref, true);
+}
+window.hsLoad = hsLoad; window.hsLabel = hsLabel; window.hsAgain = hsAgain;
 
 window.ppLoad=ppLoad; window.ppShip=ppShip; window.ppBarcodes=ppBarcodes; window.ppLabelAgain=ppLabelAgain;
 
