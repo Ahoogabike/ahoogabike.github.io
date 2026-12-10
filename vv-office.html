@@ -947,7 +947,10 @@ function ppCard(r){
       (r.booked.trackingUrl ? ' <a class="btn-ghost" target="_blank" rel="noopener" href="'+esc(r.booked.trackingUrl)+'">Track ↗</a>' : '')+
       (r.customer ? ' <button class="btn-ok" id="pp-close-'+nm+'" onclick="ppClose(\''+nm+'\', true)">✓ Close in Odoo</button>' : '')+'</div>';
   } else {
-    foot = '<div class="row" style="margin-top:12px">'+
+    var dkey = r.customer ? String(r.address||r.to||'').toLowerCase().replace(/[^a-z0-9]/g,'') : 'brainlog';
+    foot = '<label style="display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px;border:1px dashed #bbb;border-radius:10px;cursor:pointer;font-weight:600">'+
+      '<input type="checkbox" class="pp-sel" style="width:24px;height:24px" data-name="'+nm+'" data-dest="'+esc(dkey)+'" onchange="ppSel()"> Ship together with others (one shipment)</label>'+
+      '<div class="row" style="margin-top:10px">'+
       '<button class="btn-ok" style="width:100%;min-height:52px;font-size:17px" id="pp-go-'+nm+'" onclick="wzOpen(\'parts\',\''+nm+'\')">🚀 Ship this</button></div>';
   }
   var dest = r.customer ? esc(r.to||'customer') : 'Brain Log';
@@ -959,7 +962,7 @@ async function ppLoad(){
   var box=document.getElementById('pp-list'); if(!box) return;
   try{ PP.rows = await ibGet('/parts-out');
     var open = PP.rows.filter(function(r){ return !r.booked; });
-    box.innerHTML = open.length ? open.map(ppCard).join('') : '<div class="card"><div class="sub">No parts to ship. Booked ones are in <b>History</b> below.</div></div>';
+    box.innerHTML = open.length ? '<div id="pp-grp" style="position:sticky;top:0;z-index:5"></div>'+open.map(ppCard).join('') : '<div class="card"><div class="sub">No parts to ship. Booked ones are in <b>History</b> below.</div></div>';
   }catch(e){ box.innerHTML='<div class="card"><div class="sub">'+esc(String(e.message||e))+'</div></div>'; }
 }
 /* Customer parts that left without our DPD booking (in a bike box, picked up),
@@ -975,6 +978,29 @@ async function ppClose(name, afterBooking){
   }catch(e){ if(btn){ btn.disabled=false; btn.textContent= afterBooking ? '✓ Close in Odoo' : 'Sent another way'; } ppSay(esc(String(e.message||e)), 'err'); }
 }
 window.ppClose = ppClose;
+/* 10 Dec 2026: several transfers to the same address in ONE shipment. Labels stay per transfer. */
+function ppSel(){
+  var t = Array.prototype.slice.call(document.querySelectorAll('.pp-sel:checked')), g = document.getElementById('pp-grp'); if(!g) return;
+  if(t.length < 2){ g.innerHTML = t.length ? '<div class="card" style="background:#fff8e1"><div class="sub">Tick at least one more shipment to combine.</div></div>' : ''; return; }
+  var dests = {}; t.forEach(function(x){ dests[x.getAttribute('data-dest')] = 1; });
+  if(Object.keys(dests).length > 1){ g.innerHTML = '<div class="card" style="background:#fdecea"><b>These do not go to the same address.</b><div class="sub">Only shipments to the same place can travel together. Untick the others.</div></div>'; return; }
+  g.innerHTML = '<div class="card" style="background:#e8f5e9"><button class="btn-ok" style="width:100%;min-height:56px;font-size:18px" onclick="ppGroup()">🚚 Ship these '+t.length+' together in one shipment</button>'+
+    '<div class="sub" style="margin-top:6px">'+t.map(function(x){ return esc(x.getAttribute('data-name')); }).join(' + ')+'</div></div>';
+}
+function ppGroupRow(names, booked){
+  var rows = names.map(function(n){ var u = String(n).toUpperCase(); return PP.rows.filter(function(x){ return String(x.name).toUpperCase() === u; })[0] || { name: n, lines: [], closed: true }; });
+  var f = rows[0];
+  return { name: rows.map(function(x){ return x.name; }).join(' + '), group: rows.map(function(x){ return x.name; }), groupRows: rows,
+    customer: !!f.customer, to: f.to, address: f.address, lines: [].concat.apply([], rows.map(function(x){ return x.lines||[]; })),
+    closed: rows.every(function(x){ return x.closed; }), booked: booked || null };
+}
+function ppGroup(){
+  var names = Array.prototype.slice.call(document.querySelectorAll('.pp-sel:checked')).map(function(x){ return x.getAttribute('data-name'); });
+  if(names.length < 2) return;
+  var row = ppGroupRow(names);
+  wzOpen('parts', row.name, false, row);
+}
+window.ppSel = ppSel; window.ppGroup = ppGroup;
 function ppPdf(name, b64, carrier){ carrier = carrier || 'DPD';
   if(!b64) return '';
   try{ var bin=atob(b64), n=bin.length, buf=new Uint8Array(n); for(var i=0;i<n;i++) buf[i]=bin.charCodeAt(i);
@@ -1048,10 +1074,11 @@ function opPages(r, name){
   return pages.join('');
 }
 function ppBarcodes(name){
-  var r = PP.rows.filter(function(x){ return x.name===name; })[0]; if(!r) return;
+  /* A combined shipment prints the labels of every transfer in it, each with its own operation label. */
+  var rs = (WZ && WZ.row && WZ.row.groupRows && name === WZ.ref) ? WZ.row.groupRows.filter(function(x){ return !x.closed; })
+         : PP.rows.filter(function(x){ return x.name===name; });
+  if(!rs.length) return;
   var perUnit = false;   /* one label per product: all pieces of that code go in one bag, the label shows how many */
-  var cells=[];
-  r.lines.forEach(function(l){ var n = perUnit ? l.qty : 1; for(var i=0;i<n;i++) cells.push(l); });
   /* 10 Dec 2026: one label per page, A6 (105 x 148 mm) like the DPD label, so the Velovisie label printer prints it as is. */
   var html='<!doctype html><html><head><meta charset="utf-8"><title>Barcodes '+esc(name)+'</title><style>@page{size:105mm 148mm;margin:0}'+
     'html,body{margin:0;padding:0;font-family:Arial,sans-serif}'+
@@ -1069,9 +1096,10 @@ function ppBarcodes(name){
     '.ln{border-top:1px solid #000;padding:1.5mm 0;display:flex;gap:3mm;align-items:center}'+
     '.ln .lbc{width:38mm;flex:none}.ln .lbc svg{height:9mm!important}.ln .lt{flex:1;font-size:8.5pt;line-height:1.15;overflow:hidden;max-height:3.5em}'+
     '.ln .lq{font-size:15pt;font-weight:800;flex:none}</style></head><body>'+
-    opPages(r, name)+
-    cells.map(function(l, i){ return '<div class="lb"><div class="k">'+(i+1)+' / '+cells.length+'</div><div class="bc">'+c128svg(l.barcode||l.code)+'</div><div class="c">'+esc(l.barcode||l.code)+'</div>'+
-      '<div class="n">'+esc(l.name||l.product)+'</div><div class="q">'+(perUnit?'1 st. / pc':l.qty+' st. / pcs')+'</div><div class="r">'+esc(name)+'</div></div>'; }).join('')+
+    rs.map(function(r){ var cells = []; r.lines.forEach(function(l){ var n = perUnit ? l.qty : 1; for(var i=0;i<n;i++) cells.push(l); });
+      return opPages(r, r.name)+
+      cells.map(function(l, i){ return '<div class="lb"><div class="k">'+(i+1)+' / '+cells.length+'</div><div class="bc">'+c128svg(l.barcode||l.code)+'</div><div class="c">'+esc(l.barcode||l.code)+'</div>'+
+        '<div class="n">'+esc(l.name||l.product)+'</div><div class="q">'+(perUnit?'1 st. / pc':l.qty+' st. / pcs')+'</div><div class="r">'+esc(r.name)+'</div></div>'; }).join(''); }).join('')+
     '<script>window.onload=function(){window.print()}<\/script></body></html>';
   var w=window.open('','_blank'); if(!w){ ppSay('Allow pop-ups to print the barcode labels.','err'); return; } w.document.write(html); w.document.close();
 }
@@ -1129,11 +1157,12 @@ function wzOpen(kind, ref, again, rowIn){
   wzGo('what');
   /* Look up addresses and weight in the background while they answer the first question. */
   var path = kind === 'bike' ? '/bike-ship' : '/parts-ship';
-  var body = kind === 'bike' ? { so: ref, preview: true, again: !!again } : { pick: ref, preview: true, again: !!again };
+  var body = kind === 'bike' ? { so: ref, preview: true, again: !!again } : Object.assign(wzTarget(row), { preview: true, again: !!again });
   WZ.pvP = ibPost(path, body).then(function(j){ if(WZ && WZ.ref === ref) WZ.pv = j; return j; })
                             .catch(function(e){ if(WZ && WZ.ref === ref) WZ.pvErr = String(e.message||e); throw e; });
   WZ.pvP.catch(function(){});
 }
+function wzTarget(row){ row = row || (WZ && WZ.row); return (row && row.group) ? { picks: row.group } : { pick: row ? row.name : WZ.ref }; }
 function wzClose(reload){
   var o = document.getElementById('wz'); if(o){ o.style.display = 'none'; o.innerHTML = ''; }
   document.body.classList.remove('wz-open');
@@ -1175,7 +1204,7 @@ function wzRender(){
       wzOpt('🎁','A pallet', isBike ? 'Not for a bike order' : 'Goes with DSV · DSV collects it here', "wzPick('what','pallet','pallets')", isBike)+
       wzOpt('📦','A box (or a few boxes)', isBike ? 'Not for a bike order' : 'Goes with DPD · DPD collects it here', "wzPick('what','box','"+(r.customer?'boxes':'barcodes')+"')", isBike)+
       wzOpt('🚲','A bike', isBike ? 'In its bike box · goes with DSV' : 'Not for a parts order', "wzPick('what','bike','packed')", !isBike)+
-      (r.customer ? wzOpt('🤝','Nothing: it already left another way', 'In the box with a bike, or picked up', "wzPick('what','other','other')") : '');
+      (r.customer && !r.group ? wzOpt('🤝','Nothing: it already left another way', 'In the box with a bike, or picked up', "wzPick('what','other','other')") : '');
   } else if(s === 'barcodes'){
     h = '<h3>Are the barcode labels on the bags?</h3><div class="wz-sub">Brain Log scans one label per part when the box arrives. One bag per part, label on the bag.</div>'+
       wzOpt('🖨️','No, print them now','Opens the label sheet', "ppBarcodes('"+esc(WZ.ref)+"')")+
@@ -1274,9 +1303,9 @@ async function wzBook(){
     var j, C;
     var ag = WZ.again || undefined;
     if(a.what === 'bike'){ C = 'DSV'; j = await ibPost('/bike-ship', { so: WZ.ref, again: ag, accNote: a.accnote || '' }); }
-    else if(a.what === 'pallet'){ C = 'DSV'; j = await ibPost('/parts-ship', { pick: WZ.ref, carrier: 'dsv', pallets: a.pallets, palletType: a.ptype, heightCm: a.height, kg: a.kg, again: ag }); }
+    else if(a.what === 'pallet'){ C = 'DSV'; j = await ibPost('/parts-ship', Object.assign(wzTarget(), { carrier: 'dsv', pallets: a.pallets, palletType: a.ptype, heightCm: a.height, kg: a.kg, again: ag })); }
     else { C = 'DPD'; var b = WZ_BOXES.filter(function(x){ return x.k === a.size; })[0];
-      j = await ibPost('/parts-ship', { pick: WZ.ref, parcels: a.boxes, kg: a.kg, box: { length: b.l, width: b.w, height: b.h }, again: ag }); }
+      j = await ibPost('/parts-ship', Object.assign(wzTarget(), { parcels: a.boxes, kg: a.kg, box: { length: b.l, width: b.w, height: b.h }, again: ag })); }
     var coll = C === 'DSV' ? '<div class="wz-ok">DSV will come to collect it at Velovisie.</div>'
       : (j.pickupDate ? '<div class="wz-ok">DPD will come to collect on <b>'+esc(j.pickupDate)+'</b>.</div>'
                       : '<div class="wz-err"><b>DPD did not accept the collection.</b> Call DPD so they come to collect it. '+esc(j.pickupError||'')+'</div>');
@@ -1356,6 +1385,7 @@ async function hsLabel(i){
 function hsAgain(i){
   var h = HS.rows[i]; if(!h) return;
   if(!confirm('Book '+h.ref+' again?\n\nThe new booking replaces '+h.carrier+' '+h.bookingId+'.\nThrow the old label away and stick the new one on.')) return;
+  if(h.group && h.group.length > 1){ var gr = ppGroupRow(h.group, { carrier: h.carrier, bookingId: h.bookingId }); wzOpen('parts', gr.name, true, gr); return; }
   var row = hsRow(h);
   if(row){ h.ref = h.kind === 'bike' ? row.so : row.name; if(!row.booked) row.booked = { carrier: h.carrier, bookingId: h.bookingId }; }
   /* Closed in Odoo: no list row any more, so a minimal one (new label only). */
