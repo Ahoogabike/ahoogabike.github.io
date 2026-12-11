@@ -919,7 +919,7 @@ function _gate(msg){let g=document.getElementById('cloudGate');if(!msg){if(g)g.r
   g.textContent=msg;}
 // When a newer version of this page is published, tell everyone who has it open to reload
 // (old open tabs kept saving to the old storage after the 28 Oct update).
-const APP_VER='2026-12-11a';
+const APP_VER='2026-12-11b';
 async function _checkVersion(){try{const t=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_VER='([^']+)'/);
   if(m&&m[1]!==APP_VER&&!document.getElementById('verBanner')){const b=document.createElement('div');b.id='verBanner';b.style.cssText='position:sticky;top:0;z-index:9999;background:#ffd400;color:#111;font-weight:700;padding:10px 16px;text-align:center;font-size:14px;cursor:pointer';
     b.textContent='A new version of the Fair Dashboard is available — click here to reload (your saved changes are kept).';b.onclick=()=>{_leaveField();setTimeout(()=>location.reload(),600);};document.body.prepend(b);}}catch(e){}}
@@ -1425,21 +1425,28 @@ function populateEmpPicker(){const sel=$('#empPick');if(!sel)return;const saved=
 function _hav(la1,lo1,la2,lo2){const R=6371,r=Math.PI/180;const dLa=(la2-la1)*r,dLo=(lo2-lo1)*r;const a=Math.sin(dLa/2)**2+Math.cos(la1*r)*Math.cos(la2*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(a));}
 function _dayN(iso){return Math.round(new Date(iso).getTime()/86400000);}
 function onVan(f,van){const pr=rec(f).presence;return !!(pr&&pr[van.col]==='Yes');}
-function mappable(f){return !!(FAIR_CITY[f.name]&&CITY_GEO[FAIR_CITY[f.name]]);}
+/* city for the van map: built-in list first, then the City typed in the fair's record (manually added fairs) */
+const VAN_GEO_EXTRA={"Kiel":[54.32,10.13],"Backnang":[48.95,9.43],"Nürburgring":[50.33,6.95],"Böblingen":[48.68,9.01],"Schlitz":[50.67,9.56],"Oldenburg":[53.14,8.21]};
+const VAN_CITY_ALIAS={cologne:'Köln',koln:'Köln',gent:'Ghent',bruxelles:'Brussels',brussel:'Brussels',munich:'München',munchen:'München',vienna:'Wien','s-hertogenbosch':'Den Bosch',"'s-hertogenbosch":'Den Bosch'};
+function vanGeo(c){if(!c)return null;c=String(c).trim();const a=VAN_CITY_ALIAS[c.toLowerCase()];if(a)c=a;
+  if(CITY_GEO[c])return [c,CITY_GEO[c]];if(VAN_GEO_EXTRA[c])return [c,VAN_GEO_EXTRA[c]];
+  const lc=c.toLowerCase();for(const k of Object.keys(CITY_GEO))if(k.toLowerCase()===lc)return [k,CITY_GEO[k]];for(const k of Object.keys(VAN_GEO_EXTRA))if(k.toLowerCase()===lc)return [k,VAN_GEO_EXTRA[k]];return null;}
+function vanCityOf(f){return vanGeo(FAIR_CITY[f.name])||vanGeo(rec(f).city)||vanGeo(f.city);}
+function mappable(f){return !!vanCityOf(f);}
 function vanFairs(van){return FAIRS.filter(f=>ticked[f.id]&&live(f)&&onVan(f,van)&&mappable(f)).sort((a,b)=>getStart(a).localeCompare(getStart(b)));}
 function nearestBase(van,lat,lon){let best=van.bases[0],bd=Infinity;van.bases.forEach(b=>{const g=CITY_GEO[b];const d=_hav(lat,lon,g[0],g[1]);if(d<bd){bd=d;best=b;}});return best;}
 function buildRoute(van){
   const fs=vanFairs(van);
   if(!fs.length)return {stops:[],km:0,fairs:0};
   const baseStop=c=>({city:c,lat:CITY_GEO[c][0],lon:CITY_GEO[c][1],type:'base'});
-  const fairStop=f=>{const c=FAIR_CITY[f.name];return {city:c,lat:CITY_GEO[c][0],lon:CITY_GEO[c][1],type:'fair',label:getDays(f),date:getStart(f),name:f.name};};
+  const fairStop=f=>{const [c,g]=vanCityOf(f);return {city:c,lat:g[0],lon:g[1],type:'fair',label:getDays(f),date:getStart(f),name:f.name};};
   const stops=[baseStop(van.base)];
   fs.forEach((f,i)=>{
-    if(i>0){const prev=fs[i-1];const gap=_dayN(getStart(f))-_dayN(getStart(prev));
-      if(gap>van.gapDays){const pc=FAIR_CITY[prev.name];stops.push(baseStop(nearestBase(van,CITY_GEO[pc][0],CITY_GEO[pc][1])));}}
+    if(i>0){const prev=fs[i-1];const gap=_dayN(getStart(f))-_dayN(getEnd(prev)||getStart(prev));
+      if(gap>van.gapDays){const pg=vanCityOf(prev)[1];stops.push(baseStop(nearestBase(van,pg[0],pg[1])));}}
     stops.push(fairStop(f));
   });
-  const lc=FAIR_CITY[fs[fs.length-1].name];stops.push(baseStop(nearestBase(van,CITY_GEO[lc][0],CITY_GEO[lc][1])));
+  const lg=vanCityOf(fs[fs.length-1])[1];stops.push(baseStop(nearestBase(van,lg[0],lg[1])));
   let km=0;for(let i=1;i<stops.length;i++)km+=_hav(stops[i-1].lat,stops[i-1].lon,stops[i].lat,stops[i].lon);
   return {stops,km:Math.round(km*1.3),fairs:fs.length};
 }
@@ -1488,7 +1495,7 @@ function renderVanMap(){
     const cts=[...new Set(vanFairs(van).map(f=>f.ct))].map(c=>(CO_NAME[c]||c).split(' ')[0]).join(' ');
     html+=`<div class="vroute"><h3 style="color:${van.color};margin:0 0 8px">🚐 ${esc(van.name)} <span style="color:var(--dim);font-weight:600;font-size:13px">· ${r.fairs} fair${r.fairs===1?'':'s'} ${cts} · ~${r.km.toLocaleString('en-US')} km/year · ${esc(van.note||'')}</span></h3>${r.fairs?`<div class="vq-grid">${qhtml}</div>`:`<div class="vitin"><span class="hint">No fairs ticked for this van in the Staffing grid${coActive()?' (in the selected countries)':''}.</span></div>`}</div>`;});
   if(noVan.length){html+=`<div class="vroute"><h3 style="margin:0 0 8px">🚫 Ticked fairs with no van <span style="color:var(--dim);font-weight:600;font-size:13px">· ${noVan.length} · tick a van for them in the Staffing grid</span></h3><div class="vitin">`+noVan.map(f=>{const sg=COUNTRY_VAN[f.ct]?VANS.find(v=>COUNTRY_VAN[f.ct].test(v.col)):null;return `<span class="vstop"><b>${esc(getDays(f))}</b> ${esc(f.name)} <span style="color:var(--dim)">${esc((CO_NAME[f.ct]||f.ct))}${sg?' → usually '+esc(sg.name):''}</span></span>`;}).join('')+'</div></div>';}
-  if(unmapped.length){html+=`<div class="vroute"><h3 style="margin:0 0 8px">📍 Not on the map <span style="color:var(--dim);font-weight:600;font-size:13px">· van assigned but no known city — not counted in km</span></h3><div class="vitin">`+unmapped.map(f=>`<span class="vstop"><b>${esc(getDays(f))}</b> ${esc(f.name)} <span style="color:var(--dim)">${esc(VANS.filter(v=>onVan(f,v)).map(v=>v.name).join(', '))}</span></span>`).join('')+'</div></div>';}
+  if(unmapped.length){html+=`<div class="vroute"><h3 style="margin:0 0 8px">📍 Not on the map <span style="color:var(--dim);font-weight:600;font-size:13px">· van assigned but no city — type the City in the fair's record to put it on the route</span></h3><div class="vitin">`+unmapped.map(f=>`<span class="vstop"><b>${esc(getDays(f))}</b> ${esc(f.name)} <span style="color:var(--dim)">${esc(VANS.filter(v=>onVan(f,v)).map(v=>v.name).join(', '))}</span></span>`).join('')+'</div></div>';}
   body.innerHTML=html;
   stc.innerHTML=VANS.map((v,ix)=>`<div class="card"><div class="n" style="color:${v.color}">${routes[ix].km.toLocaleString('en-US')}<span style="font-size:13px"> km</span></div><div class="l">${esc(v.name)} · ${routes[ix].fairs} fair${routes[ix].fairs===1?'':'s'}</div></div>`).join('')+`<div class="card"><div class="n">${total.toLocaleString('en-US')}<span style="font-size:13px"> km</span></div><div class="l">All ${VANS.length} vans · total</div></div>`+(noVan.length?`<div class="card"><div class="n" style="color:var(--red)">${noVan.length}</div><div class="l">Ticked fairs without a van</div></div>`:'');
 }
