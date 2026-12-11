@@ -504,7 +504,7 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:24px}
 <!-- ============ VAN ROUTES ============ -->
 <section class="tab" id="vanmap">
   <h2>Van routes &amp; mileage</h2>
-  <p class="hint">Routes follow the <b>Staffing grid</b>: every roster column with “van” in its name (e.g. <b>Big van</b>, <b>Small van</b>, <b>UK van</b>) is a van, and it goes to the fairs ticked in its column — whatever the country, so the Benelux van can also do Germany or Austria. Each van visits its fairs in date order. The big van returns to <b>Stuttgart / München</b> only on long gaps (&gt; 10 days), the UK van waits in <b>London</b>, the small (Benelux) van goes back to <b>Brussels</b> between fairs. Lines are trips (labelled with the destination fair's date); mileage is straight-line × 1.3 as a rough road estimate. Ticked fairs with no van, and a van booked on two overlapping fairs, are flagged below.</p>
+  <p class="hint">Routes follow the <b>Staffing grid</b>: every roster column with “van” in its name (e.g. <b>Big van</b>, <b>Small van</b>, <b>UK van</b>) is a van, and it goes to the fairs ticked in its column — whatever the country, so the Benelux van can also do Germany or Austria. <b>UK fairs always go with the UK van</b> (no column needed; a UK fair ticked on another van still goes with the UK van). Each van visits its fairs in date order. The big van returns to <b>Stuttgart / München</b> only on long gaps (&gt; 10 days), the UK van waits in <b>London</b>, the small (Benelux) van goes back to <b>Brussels</b> between fairs. Lines are trips (labelled with the destination fair's date); mileage is straight-line × 1.3 as a rough road estimate. Ticked fairs with no van, and a van booked on two overlapping fairs, are flagged below.</p>
   <div class="cards" id="vanmapStats"></div>
   <div id="vanmapBody"></div>
 </section>
@@ -614,6 +614,8 @@ function isVanCol(p){return /\bvan\b/i.test(p);}
 function getVans(){let k=0;return EMP_PRESENCE.filter(isVanCol).map(col=>{const pr=VAN_PROFILES.find(x=>x.test.test(col));
   const v=pr?{...pr}:{size:'small',color:VAN_OTHER_COLORS[k++%VAN_OTHER_COLORS.length],bases:['Brussels'],gapDays:2,note:'base assumed Brussels'};
   delete v.test;return {...v,id:col,col,name:col,base:v.bases[0]};});}
+/* UK fairs always travel with the UK van. If there is no "UK van" column in the Staffing grid, a built-in UK van takes every UK fair. */
+function getVansAll(){const vs=getVans();if(!vs.some(v=>/\buk\b/i.test(v.col))){const pr=VAN_PROFILES[0];vs.push({size:pr.size,color:pr.color,bases:pr.bases,gapDays:pr.gapDays,note:pr.note+' · takes every UK fair',id:'UK van',col:'UK van',name:'UK van',base:pr.bases[0],auto:true,cts:['UK']});}return vs;}
 const CO_FOCUS={BE:1.0,DE:0.9,NL:0.7,AT:0.6,UK:0.55,SE:0.5};
 const CO_EFFORT={BE:1.0,NL:0.85,DE:0.8,AT:0.55,UK:0.5,SE:0.4};
 const PEOPLE=['Cara','Julia','Alix','Stuart','Daniel','Mass','Arthur','Hendrik','Frank','Peter','Abdala','David','Mike','Ralf','UK new member'];
@@ -919,7 +921,7 @@ function _gate(msg){let g=document.getElementById('cloudGate');if(!msg){if(g)g.r
   g.textContent=msg;}
 // When a newer version of this page is published, tell everyone who has it open to reload
 // (old open tabs kept saving to the old storage after the 28 Oct update).
-const APP_VER='2026-12-11b';
+const APP_VER='2026-12-11c';
 async function _checkVersion(){try{const t=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}).then(r=>r.text());const m=t.match(/const APP_VER='([^']+)'/);
   if(m&&m[1]!==APP_VER&&!document.getElementById('verBanner')){const b=document.createElement('div');b.id='verBanner';b.style.cssText='position:sticky;top:0;z-index:9999;background:#ffd400;color:#111;font-weight:700;padding:10px 16px;text-align:center;font-size:14px;cursor:pointer';
     b.textContent='A new version of the Fair Dashboard is available — click here to reload (your saved changes are kept).';b.onclick=()=>{_leaveField();setTimeout(()=>location.reload(),600);};document.body.prepend(b);}}catch(e){}}
@@ -1424,14 +1426,14 @@ const EMP_LIST=[...new Set([...EMP_PRESENCE.filter(p=>p!=='Dealer'),...PEOPLE])]
 function populateEmpPicker(){const sel=$('#empPick');if(!sel)return;const saved=store.get('empPick','');const list=[...new Set([...EMP_PRESENCE.filter(p=>p!=='Dealer'),...PEOPLE])].sort((a,b)=>a.localeCompare(b));sel.innerHTML='<option value="">— select your name —</option>'+list.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');sel.value=saved;}
 function _hav(la1,lo1,la2,lo2){const R=6371,r=Math.PI/180;const dLa=(la2-la1)*r,dLo=(lo2-lo1)*r;const a=Math.sin(dLa/2)**2+Math.cos(la1*r)*Math.cos(la2*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(a));}
 function _dayN(iso){return Math.round(new Date(iso).getTime()/86400000);}
-function onVan(f,van){const pr=rec(f).presence;return !!(pr&&pr[van.col]==='Yes');}
+function onVan(f,van){if(van.auto)return van.cts.includes(f.ct);if(f.ct==='UK'&&!/\buk\b/i.test(van.col))return false;const pr=rec(f).presence;return !!(pr&&pr[van.col]==='Yes');}
 /* city for the van map: built-in list first, then the City typed in the fair's record (manually added fairs) */
-const VAN_GEO_EXTRA={"Kiel":[54.32,10.13],"Backnang":[48.95,9.43],"Nürburgring":[50.33,6.95],"Böblingen":[48.68,9.01],"Schlitz":[50.67,9.56],"Oldenburg":[53.14,8.21]};
+const VAN_GEO_EXTRA={"Kiel":[54.32,10.13],"Backnang":[48.95,9.43],"Nürburgring":[50.33,6.95],"Böblingen":[48.68,9.01],"Schlitz":[50.67,9.56],"Oldenburg":[53.14,8.21],"Odd Down":[51.36,-2.38],"Bath":[51.38,-2.36]};
 const VAN_CITY_ALIAS={cologne:'Köln',koln:'Köln',gent:'Ghent',bruxelles:'Brussels',brussel:'Brussels',munich:'München',munchen:'München',vienna:'Wien','s-hertogenbosch':'Den Bosch',"'s-hertogenbosch":'Den Bosch'};
 function vanGeo(c){if(!c)return null;c=String(c).trim();const a=VAN_CITY_ALIAS[c.toLowerCase()];if(a)c=a;
   if(CITY_GEO[c])return [c,CITY_GEO[c]];if(VAN_GEO_EXTRA[c])return [c,VAN_GEO_EXTRA[c]];
   const lc=c.toLowerCase();for(const k of Object.keys(CITY_GEO))if(k.toLowerCase()===lc)return [k,CITY_GEO[k]];for(const k of Object.keys(VAN_GEO_EXTRA))if(k.toLowerCase()===lc)return [k,VAN_GEO_EXTRA[k]];return null;}
-function vanCityOf(f){return vanGeo(FAIR_CITY[f.name])||vanGeo(rec(f).city)||vanGeo(f.city);}
+function vanCityOf(f){return vanGeo(FAIR_CITY[f.name])||vanGeo(rec(f).city)||vanGeo(f.city)||(/odd down/i.test(f.name)?vanGeo('Odd Down'):null);}
 function mappable(f){return !!vanCityOf(f);}
 function vanFairs(van){return FAIRS.filter(f=>ticked[f.id]&&live(f)&&onVan(f,van)&&mappable(f)).sort((a,b)=>getStart(a).localeCompare(getStart(b)));}
 function nearestBase(van,lat,lon){let best=van.bases[0],bd=Infinity;van.bases.forEach(b=>{const g=CITY_GEO[b];const d=_hav(lat,lon,g[0],g[1]);if(d<bd){bd=d;best=b;}});return best;}
@@ -1473,7 +1475,7 @@ function routeSVG(van,stops){
 const QSHORT=['Q1 · Jan–Mar','Q2 · Apr–Jun','Q3 · Jul–Sep','Q4 · Oct–Dec'];
 function renderVanMap(){
   const body=$('#vanmapBody'),stc=$('#vanmapStats');let total=0;let html='';
-  const VANS=getVans();
+  const VANS=getVansAll();
   if(!VANS.length){stc.innerHTML='';body.innerHTML='<div class="clash-card">No van columns found in the Staffing grid. Add the vans as roster names containing “van” (e.g. “Big van”, “Small van”, “UK van”) and tick their fairs there.</div>';return;}
   const routes=VANS.map(v=>buildRoute(v));
   const tk=FAIRS.filter(f=>ticked[f.id]&&live(f)).sort((a,b)=>getStart(a).localeCompare(getStart(b)));
