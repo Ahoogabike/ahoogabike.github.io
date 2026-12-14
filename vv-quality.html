@@ -611,7 +611,7 @@ async function submitReport(){
     const res = $('result');
     res.innerHTML = '<div class="ref">'+r.ref+'</div>' + (r.tag ? '<div class="tag">tag '+r.tag+'</div>' : '') +
       '<div class="act">'+r.action+'</div>' +
-      '<div class="sub">'+r.product+(r.recognised ? '' : ' · Ahooga will match the product')+(up.sent ? ' · '+up.sent+' photo(s) attached' : '')+'. Nicolas, Elliot V. and Thomas get an e-mail; Velovisie follows it here in Cases.</div>' +
+      '<div class="sub">'+r.product+(r.recognised ? '' : ' · Ahooga will match the product')+(up.sent ? ' · '+up.sent+' photo(s) attached' : '')+'. Ahooga\'s quality responsible gets an e-mail; Velovisie follows it here in Cases.</div>' +
       (r.parts_used && r.parts_used.length ? '<div class="sub">Parts used for the repair: '+r.parts_used.map(esc).join(', ')+' — taken out of the Velovisie stock.</div>' : '') +
       (r.warnings || []).map(w => '<div class="sub" style="color:var(--warn)">'+esc(w)+'</div>').join('') +
       (up.failed.length ? '<div class="sub" style="color:var(--warn)">'+up.failed.length+' photo(s) did not upload. They are waiting in the Photos tab — open it and press Send photos.</div>' : '') +
@@ -908,6 +908,8 @@ icompInput.addEventListener('keydown', e => { if (e.key === 'Enter'){ e.preventD
 idd.addEventListener('click', e => { const d = e.target.closest('div[data-i]'); if (!d) return; const c = state.components.find(x => x.id === parseInt(d.dataset.i,10)); if (c) pickIComp(c); });
 function pickIComp(c){ state.ed.comp = c; idd.classList.remove('open'); icompInput.value = ''; $('icomplist').style.display = 'none'; $('icompsel').style.display = 'block'; $('icompsel').innerHTML = selHtml(c, 'clearIComp'); }
 function clearIComp(){ state.ed.comp = null; $('icompsel').style.display = 'none'; $('icomplist').style.display = 'block'; }
+/* the outcomes that put the bike on hold: Odoo e-mails those to the quality responsible (14 Dec) */
+const HELD_OUTCOMES = ['vv_repair', 'ahooga_repair', 'quarantine'];
 /* save: OK (no finding) or the findings */
 async function saveInspection(okOnly){
   if (state.saving) return;
@@ -939,7 +941,7 @@ async function saveInspection(okOnly){
     res.innerHTML = '<div class="ref '+cls+'">'+esc(r.result === 'ok' ? 'OK' : RES_SHORT[r.result])+'</div><div class="tag">'+esc(r.bike)+(r.product ? ' · '+esc(r.product) : '')+'</div>' +
       '<div class="act">'+esc(r.result_text)+'</div>' +
       '<div class="sub">Check '+esc(r.check.ref)+(r.alerts.length ? ' · cases '+r.alerts.map(a => esc(a.ref)).join(', ') : '')+(r.location ? ' · bike now in '+esc(r.location) : '')+(sent ? ' · '+sent+' photo(s)' : '')+'</div>' +
-      (r.alerts.length ? '<div class="sub">Velovisie sees it in the app (Cases); Nicolas, Elliot V. and Thomas get an e-mail.</div>' : '') +
+      (r.alerts.length ? '<div class="sub">Velovisie sees it in the app (Cases).'+(r.alerts.some(a => HELD_OUTCOMES.includes(a.outcome)) ? ' Ahooga\'s quality responsible gets an e-mail about the blocked bike.' : '')+'</div>' : '') +
       r.warnings.map(w => '<div class="sub" style="color:var(--warn)">'+esc(w)+'</div>').join('') +
       (['ok','fixed','accepted'].includes(r.result) ? holdsHtml(holdsBefore, 'r', 'Still on hold by an earlier case. Repaired? Release the bike:') : '') +
       (failed.length ? '<div class="sub" style="color:var(--warn)">'+failed.length+' photo(s) did not upload. They wait in the Photos tab for '+esc(failedRef)+'.</div>' : '') +
