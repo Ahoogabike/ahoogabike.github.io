@@ -125,6 +125,16 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
 
   <div class="view active" id="view-deliveries">
     <div class="toolbar">
+      <div class="fld"><label>Ship from</label>
+        <select id="pfrom" onchange="loadDeliveries()">
+          <option value="all">All warehouses</option>
+          <option value="shop">Shop – Rue des Tanneurs (Louise stock)</option>
+          <option value="brain">Brain Log</option>
+          <option value="vv">Velovisie</option>
+          <option value="and">Anderlecht</option>
+          <option value="uk">UK 3PL</option>
+        </select>
+      </div>
       <div class="fld"><label>Type</label>
         <select id="ptype" onchange="loadDeliveries()">
           <option value="both">Outgoing + Internal</option>
@@ -145,7 +155,8 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
           <option value="500">500</option>
         </select>
       </div>
-      <div class="fld" style="flex:1"><label>Filter</label><input type="text" id="pfilter" placeholder="name, customer or SO…" oninput="renderDeliveries()"/></div>
+      <div class="fld" style="flex:1"><label>Filter</label><input type="text" id="pfilter" placeholder="order (e.g. S27299), transfer or customer — Enter to search Odoo" oninput="renderDeliveries()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadDeliveries();}"/></div>
+      <button class="btn ghost sm" style="margin-bottom:4px" onclick="loadDeliveries()">Find in Odoo</button>
       <label class="muted" style="font-size:12.5px;padding-bottom:10px"><input type="checkbox" id="hide-booked" onchange="renderDeliveries()"/> hide booked</label>
     </div>
     <div class="muted" style="font-size:12.5px;margin-bottom:8px" id="del-count"></div>
@@ -167,8 +178,17 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
 const CF_WORKER   = 'https://ahooga-odoo-proxy.ahoogahouse-1050-be.workers.dev';
 const ODOO_URL    = 'https://ahooga.odoo.com';
 const ODOO_DB     = 'logicasoft-aho-18-0-21599177';
-const DSV_WORKER_DEFAULT = 'https://ahooga-dsv-proxy.massimiliano-d74.workers.dev';
-let   DSV_WORKER = (function(){ try{ return localStorage.getItem('dsv_worker')||DSV_WORKER_DEFAULT; }catch(e){ return DSV_WORKER_DEFAULT; } })();
+const DSV_WORKER_DEFAULT = 'https://ahooga-dsv-proxy.ahoogahouse-1050-be.workers.dev';
+let   DSV_WORKER = (function(){ try{ const s=localStorage.getItem('dsv_worker')||''; return (s&&!/massimiliano-d74/.test(s))?s:DSV_WORKER_DEFAULT; }catch(e){ return DSV_WORKER_DEFAULT; } })();
+
+/* Shop shipments: transfers out of the Louise (LOUI) or Tanneur (TAN) warehouse are
+   collected by DSV at the shop, Rue des Tanneurs 54, not at the DSV account address. */
+const SHOP_WH_CODES=['LOUI','TAN'];
+const SHOP_PICKUP={ name:'Ahooga', street:'Rue des Tanneurs 54', zip:'1000', city:'Bruxelles', countryCode:'BE',
+  contactName:'Ahooga shop Tanneurs', phone:'+3225801501', email:'supply@ahooga.bike' };
+const FROM_WH={ shop:SHOP_WH_CODES, brain:['Brain'], vv:['VV'], and:['AND'], uk:['UK'] };
+const isShop=(d)=>SHOP_WH_CODES.includes(d._wh||'');
+const pickupFor=(d)=> isShop(d) ? SHOP_PICKUP : getPickup();
 
 let odooUid=null, DELIVERIES=[], _ccache={}, _hasSaleId=true, PKGROWS={};
 const DSV_PKG_TYPES=['CTN','EUR','PLL','CLL','BAG','CAS','DRM','PKG','PLT'];
@@ -274,8 +294,12 @@ async function loadDeliveries__inner(){
   setPill('loading');
   const states = $('pstate').value==='all' ? ['assigned','confirmed','done'] : ['assigned','confirmed'];
   const limit = parseInt($('plimit').value)||80;
-  const baseFields=['name','state','origin','scheduled_date','date_done','partner_id','carrier_id','carrier_tracking_ref','weight','picking_type_code'];
+  const baseFields=['name','state','origin','scheduled_date','date_done','partner_id','carrier_id','carrier_tracking_ref','weight','picking_type_code','picking_type_id'];
   const domain=[typeDomain(),['state','in',states]];
+  const from=($('pfrom')||{}).value||'all';
+  if(FROM_WH[from]) domain.push(['picking_type_id.warehouse_id.code','in',FROM_WH[from]]);
+  const q=(($('pfilter')||{}).value||'').trim();
+  if(q) domain.push('|','|','|',['origin','ilike',q],['name','ilike',q],['partner_id.name','ilike',q],['partner_id.commercial_company_name','ilike',q]);
   try{
     let pickings;
     try{ pickings=await odoo('stock.picking','search_read',[domain],{fields:baseFields.concat(_hasSaleId?['sale_id']:[]),limit,order:'scheduled_date desc'}); }
@@ -290,8 +314,19 @@ async function loadDeliveries__inner(){
       if(cids.length){ const cs=await odoo('res.country','read',[cids,['code']]); (cs||[]).forEach(c=>{ _ccache[c.id]=c.code; }); }
     }
     DELIVERIES.forEach(d=>{ const pid=Array.isArray(d.partner_id)?d.partner_id[0]:null; d.partner=pid?partners[pid]:null; });
+    try{
+      const tids=[...new Set(DELIVERIES.map(d=>Array.isArray(d.picking_type_id)?d.picking_type_id[0]:null).filter(Boolean))];
+      if(tids.length){
+        const ts=await odoo('stock.picking.type','read',[tids,['warehouse_id']]);
+        const wids=[...new Set((ts||[]).map(t=>Array.isArray(t.warehouse_id)?t.warehouse_id[0]:null).filter(Boolean))];
+        const whs=wids.length?await odoo('stock.warehouse','read',[wids,['code']]):[];
+        const whCode={}; (whs||[]).forEach(w=>{ whCode[w.id]=w.code; });
+        const tWh={}; (ts||[]).forEach(t=>{ tWh[t.id]=Array.isArray(t.warehouse_id)?whCode[t.warehouse_id[0]]:''; });
+        DELIVERIES.forEach(d=>{ d._wh=Array.isArray(d.picking_type_id)?(tWh[d.picking_type_id[0]]||''):''; });
+      }
+    }catch(e){ console.warn('warehouse lookup failed',e); }
     setPill('ok'); renderDeliveries();
-    if(!DELIVERIES.length) alert_('No transfers found for this filter.','warn');
+    if(!DELIVERIES.length) alert_(q?('No open transfer found for “'+esc(q)+'”. Choose “All (incl. done)” to also see shipped ones.'):'No transfers found for this filter.','warn');
   }catch(e){ alert_('Could not load transfers: '+esc(e.message),'err'); setPill('err'); }
 }
 
@@ -303,6 +338,7 @@ function stateBadge(d){
   return '<span class="badge done">'+esc(d.state)+'</span>';
 }
 function typeBadge(d){
+  if(isShop(d)) return '<span class="badge tout" style="background:rgba(20,37,155,.1);color:#14259b">Shop · Tanneurs</span>';
   return d.picking_type_code==='internal' ? '<span class="badge tin">Internal</span>' : '<span class="badge tout">Outgoing</span>';
 }
 function addrLine(p){
@@ -471,7 +507,7 @@ function detailHtml(d,id){
     ${p.email?'<div class="info muted">'+esc(p.email)+'</div>':''}
     <div class="info">${so?'Sales order / source: <b>'+esc(so)+'</b>':'<span class="muted">No linked sales order</span>'}</div></div>`;
 
-  const defs=getDefaults(); const pickup=getPickup();
+  const defs=getDefaults(); const pickup=pickupFor(d);
   const pickTxt = pickup&&(pickup.city||pickup.street) ? esc([pickup.name,pickup.street,[pickup.zip,pickup.city].filter(Boolean).join(' '),pickup.countryCode].filter(Boolean).join(', ')) : '<span class="muted">DSV account default</span>';
   const dsvPreview=`<div class="box dsv-box"><h4>What gets pushed to DSV</h4>
     <div class="kvline"><span>Reference</span><span class="mono">${esc(refOf(d))}</span></div>
@@ -479,7 +515,7 @@ function detailHtml(d,id){
     <div class="kvline"><span>Product code</span><span class="mono">${esc(defs.productCode)}</span></div>
     <div class="kvline"><span>Incoterm</span><span class="mono">DAP</span></div>
     <div class="kvline"><span>Packages</span><span class="mono">${(PKGROWS[id]||[]).length} line(s) — see editor below</span></div>
-    <div class="kvline"><span>Pickup point</span><span>${pickTxt}</span></div>
+    <div class="kvline"><span>Pickup point</span><span>${isShop(d)?'<b>'+pickTxt+'</b> (our shop)':pickTxt}</span></div>
     <div class="kvline"><span>Consignee</span><span>${esc(cust)} - ${esc([p.zip,p.city,cc].filter(Boolean).join(' '))}</span></div>
     <div class="cap">Product / package / pickup defaults are editable in <b>Settings</b>.</div></div>`;
 
@@ -493,6 +529,7 @@ function detailHtml(d,id){
         <div class="cap">"Mark unbooked" clears the DSV reference in Odoo so you can re-book. It does not cancel the shipment at DSV - do that in myDSV.</div>
         <div id="bk-out-${id}" style="margin-top:10px"></div></div>`
     : `<div class="box full"><h4>Book this transfer with DSV</h4>
+        ${d.state==='confirmed'?'<div class="alert warn" style="margin-bottom:8px">Odoo says this transfer is still <b>waiting</b> (not everything is in stock). Book only when the parcel is packed and ready for DSV.</div>':''}
         <div class="info" style="margin-bottom:6px"><b>Packages</b> — pre-filled from Odoo package types where available. Edit sizes/weights, or add lines for multiple boxes.</div>
         <div id="pkgs-${id}">${pkgRowsHtml(id)}</div>
         <div style="margin-top:6px"><button class="btn ghost sm" onclick="pkgAdd('${id}')">+ Add package</button></div>
@@ -515,7 +552,7 @@ async function bookDelivery(id){
   out.innerHTML='';
   try{
     const cc=Array.isArray(p.country_id)?(_ccache[p.country_id[0]]||''):'';
-    const defs=getDefaults(); const pickup=getPickup();
+    const defs=getDefaults(); const pickup=pickupFor(d);
     const rows=pkgRead(id);
     const packagesList=rows.map(r=>({ packageType:r.type, quantity:Math.max(1,r.qty||1), totalWeight:Number(r.weight)||0, length:Number(r.l)||defs.length, width:Number(r.w)||defs.width, height:Number(r.h)||defs.height, description:((r.desc||soOf(d)||'Goods')).slice(0,30) }));
     const totalWeight=packagesList.reduce((s,r)=>s+(Number(r.totalWeight)||0),0);
@@ -678,6 +715,9 @@ function showTab(t){
   if(t==='settings') renderSettings();
 }
 
+(function urlPreset(){ try{ const u=new URLSearchParams(location.search);
+  const f=u.get('from'); if(f&&$('pfrom')&&[...$('pfrom').options].some(o=>o.value===f)) $('pfrom').value=f;
+  const q=u.get('q'); if(q&&$('pfilter')) $('pfilter').value=q; }catch(e){} })();
 dsvPing();
 try{ console.log('DSV Ship build 2026-06-15b loaded OK'); }catch(e){}
 
