@@ -218,6 +218,7 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
   <div class="logo">Custom <span>Colors</span></div>
   <nav>
     <button class="nav-btn active" onclick="showView('custom')">Custom Colors</button>
+    <button class="nav-btn" onclick="showView('photos')">Photo check <span id="ph-count" style="display:none;background:#c0451f;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:4px"></span></button>
     <button class="nav-btn" onclick="showView('orderform')">Order Form</button>
     <button class="nav-btn" onclick="showView('guide')">Process Guide</button>
     <button class="nav-btn" onclick="showView('settings')">Settings</button>
@@ -416,6 +417,32 @@ body,button,input,select,textarea,h1,h2,h3,h4,h5,h6{font-family:'Inter',system-u
       </table>
     </div>
   </div>
+
+  <!-- PHOTO CHECK VIEW (Dec 2026) -->
+  <div class="view" id="view-photos">
+    <div class="section-header">
+      <h2>Photo check</h2>
+      <span class="section-label">Deco Coat's photo of the painted frame · approve = DSV may collect it</span>
+      <button class="btn btn-secondary btn-sm" onclick="loadPhotos(true)">↻ Refresh</button>
+    </div>
+    <div class="alert alert-info" style="margin-bottom:16px">
+      Deco Coat takes a photo when a frame goes to <strong>Waiting to ship</strong>. Compare it with the order.
+      <strong>Approve</strong> → the frame joins the next DSV auto-booking (5 frames, or the oldest waiting 10 days).
+      <strong>Reject</strong> → the frame goes back to <em>In painting</em> on Deco Coat's board with your note, and office@decocoat.nl gets an e-mail with the photo.
+    </div>
+    <div class="toolbar">
+      <select id="ph-filter" onchange="renderPhotos()">
+        <option value="pending">To check</option>
+        <option value="rejected">Rejected (waiting for repaint)</option>
+        <option value="approved">Approved</option>
+        <option value="missing">Waiting to ship without photo</option>
+        <option value="">All</option>
+      </select>
+    </div>
+    <div id="ph-alert"></div>
+    <div id="ph-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px"></div>
+  </div>
+  <div id="ph-zoom" onclick="this.style.display='none'" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.88);align-items:center;justify-content:center;cursor:zoom-out"><img style="max-width:96vw;max-height:94vh;border-radius:8px"></div>
 
   <!-- SETTINGS VIEW -->
   <div class="view" id="view-orderform">
@@ -1025,7 +1052,98 @@ function showView(name) {
   if(name==='serials') renderSerials();
   if(name==='custom') renderCustom();
   if(name==='orderform') renderOrderFormTab();
+  if(name==='photos') loadPhotos(false);
 }
+
+// ─── PHOTO CHECK (Dec 2026) ──────────────────────────────
+// Deco Coat's deco.html uploads a photo when a frame moves to "Waiting to ship" (proxy 80-cc-photos.js).
+// Approve → 68-cc-autoship counts the frame for DSV pickup; reject → back to In painting + mail to Deco Coat.
+const PH_VV = 'https://vv-serials.massimiliano-d74.workers.dev';
+let phItems = [], phVV = [], phStart = '2026-12-19T00:00:00Z', phLoaded = 0;
+function phEsc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function phImg(k){ return `${CF_WORKER_URL}/public/ccphoto/img?k=${encodeURIComponent(k)}`; }
+async function loadPhotos(force){
+  if(!force && Date.now()-phLoaded < 20000){ renderPhotos(); return; }
+  const list=document.getElementById('ph-list'); if(list && !phItems.length) list.innerHTML='<div style="color:var(--text3)">Loading…</div>';
+  try{
+    const [a,b] = await Promise.all([
+      fetch(CF_WORKER_URL+'/public/ccphoto/list').then(r=>r.json()),
+      fetch(PH_VV+'?type=status').then(r=>r.json()).catch(()=>[])
+    ]);
+    phItems = a.items||[]; if(a.start) phStart=a.start; phVV = Array.isArray(b)?b:[]; phLoaded=Date.now();
+  }catch(e){ const el=document.getElementById('ph-alert'); if(el) el.innerHTML=`<div class="alert alert-danger">Could not load photos: ${phEsc(e.message||e)}</div>`; }
+  renderPhotos();
+}
+function phMissing(){
+  const have=new Set(phItems.map(x=>x.so));
+  return phVV.filter(r=>r.status==='WAITSHIP' && !have.has(r.so)).filter(r=>{ const t=(r.stages&&r.stages.WAITSHIP)||r.ts; return t && Date.parse(t)>=Date.parse(phStart); });
+}
+function phOrderBlock(so){
+  const o=[...orders,...manualOrders].find(x=>soKey(x.name)===so);
+  if(!o) return `<div style="font-size:12px;color:var(--text3)">Order ${phEsc(so)} is not loaded in the app — hit ↻ Sync to see the ordered colours.</div>`;
+  const c=orderCols(o);
+  const sw=(n)=>{ const h=colourHex(n); return h?`<span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${h};border:1px solid rgba(0,0,0,.25);vertical-align:-2px;margin-right:5px"></span>`:''; };
+  const row=(l,v)=> v?`<tr><td style="color:var(--text3);padding:3px 10px 3px 0;white-space:nowrap">${l}</td><td style="font-weight:600;padding:3px 0">${v}</td></tr>`:'';
+  const main=c.mainColor?`${sw(c.mainColor)}${phEsc(c.mainColor)}${c.mainFinish?' · '+phEsc(c.mainFinish):''}`:'';
+  const rn=c.rearColor||c.mainColor, rf=c.rearFinish||c.mainFinish;
+  const rear=rn?`${sw(rn)}${phEsc(rn)}${rf?' · '+phEsc(rf):''}`:'';
+  const logo=c.logoColor?`${phEsc(c.logoColor)}${c.logoSize?' · '+phEsc(c.logoSize):''}`:'';
+  return `<div style="font-size:12px;color:var(--text3);margin-bottom:4px">${phEsc(o.customer||'')}${o.sku?' · '+phEsc(o.sku):''}</div>
+    <table style="font-size:13px;border-collapse:collapse">${row('Main frame',main)}${row('Rear frame',rear)}${row('Logo',logo)}${row('Text',c.personalText?phEsc(c.personalText):'')}</table>
+    ${(!main&&c.configText)?`<div style="font-size:12px;margin-top:4px">${phEsc(c.configText)}</div>`:''}`;
+}
+function renderPhotos(){
+  const f=(document.getElementById('ph-filter')||{}).value;
+  const pend=phItems.filter(x=>x.state==='pending').length;
+  const cnt=document.getElementById('ph-count'); if(cnt){ cnt.textContent=pend; cnt.style.display=pend?'inline-block':'none'; }
+  const list=document.getElementById('ph-list'); if(!list) return;
+  if(f==='missing'){
+    const m=phMissing();
+    list.innerHTML = m.length ? m.map(r=>`<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px">
+      <div style="font-weight:800;font-size:15px">${phEsc(r.so)}</div>${phOrderBlock(r.so)}
+      <div class="alert alert-warn" style="margin-top:10px">At “Waiting to ship” without a photo — it will not be collected. Ask Deco Coat to tap “Add photo” on the card.</div></div>`).join('')
+      : '<div style="color:var(--text3)">None — every frame waiting to ship has a photo.</div>';
+    return;
+  }
+  const items=phItems.filter(x=>!f||x.state===f).sort((a,b)=>String(b.uploadedAt||'').localeCompare(String(a.uploadedAt||'')));
+  if(!items.length){ list.innerHTML=`<div style="color:var(--text3)">${f==='pending'?'Nothing to check right now.':'Nothing here.'}</div>`; return; }
+  list.innerHTML = items.map(x=>{
+    const ph=(x.photos||[]); const last=ph[ph.length-1];
+    const stBadge = x.state==='approved'?`<span style="color:#1a7f4b;font-weight:700">✓ Approved${x.decidedBy?' by '+phEsc(x.decidedBy):''}</span>`
+      : x.state==='rejected'?`<span style="color:#c0451f;font-weight:700">✗ Rejected${x.decidedBy?' by '+phEsc(x.decidedBy):''}</span>`
+      : `<span style="color:#a8650f;font-weight:700">● To check</span>`;
+    const older = ph.length>1 ? `<div style="display:flex;gap:6px;margin-top:6px">${ph.slice(0,-1).reverse().map(p=>`<img src="${phImg(p.k)}" title="earlier photo ${phEsc(p.ts.slice(0,10))}" onclick="phZoom(this.src)" style="width:54px;height:54px;object-fit:cover;border-radius:6px;cursor:zoom-in;opacity:.75">`).join('')}</div>` : '';
+    return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:baseline;gap:10px"><span style="font-weight:800;font-size:16px">${phEsc(x.so)}</span>${x.frameId?`<span style="font-size:11px;color:var(--text3);font-family:ui-monospace,monospace">${phEsc(x.frameId)}</span>`:''}<span style="margin-left:auto;font-size:12px">${stBadge}</span></div>
+      ${last?`<img src="${phImg(last.k)}" onclick="phZoom(this.src)" style="width:100%;max-height:360px;object-fit:contain;background:#111;border-radius:8px;cursor:zoom-in">`:''}
+      <div style="font-size:11px;color:var(--text3)">Photo ${last?new Date(last.ts).toLocaleString():''}${x.prevNote?` · after earlier rejection: “${phEsc(x.prevNote)}”`:''}</div>${older}
+      <div>${phOrderBlock(x.so)}</div>
+      ${x.state==='rejected'&&x.note?`<div class="alert alert-danger" style="margin:0">Your note: ${phEsc(x.note)}</div>`:''}
+      ${x.state==='pending'?`<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-success btn-sm" onclick="phDecide('${x.so}','approve')">✓ Colour OK — approve for pickup</button>
+        <button class="btn btn-danger btn-sm" onclick="phDecide('${x.so}','reject')">✗ Not OK — send back</button></div>`
+       : `<div><button class="btn btn-secondary btn-sm" onclick="phDecide('${x.so}','${x.state==='approved'?'reject':'approve'}')">${x.state==='approved'?'Change: reject':'Change: approve'}</button></div>`}
+    </div>`;
+  }).join('');
+}
+function phZoom(src){ const z=document.getElementById('ph-zoom'); z.querySelector('img').src=src; z.style.display='flex'; }
+async function phDecide(so, decision){
+  let note='';
+  if(decision==='reject'){
+    note=String(window.prompt(`What is wrong with ${so}? Deco Coat receives this text by e-mail and on their board.`)||'').trim();
+    if(!note) return;
+  } else if(!confirm(`Approve the colour of ${so}? The frame will be collected with the next DSV booking.`)) return;
+  let by='Thao'; try{ const m=JSON.parse(localStorage.getItem('mxp_cfg')||'{}'); if(m.user) by=String(m.user).split('@')[0].replace(/^\w/,c=>c.toUpperCase()); }catch(e){}
+  const el=document.getElementById('ph-alert');
+  try{
+    const r=await storeFetch(CF_WORKER_URL+'/ccphoto/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({so,decision,note,by})});
+    const d=await r.json().catch(()=>({})); if(!r.ok||!d.ok) throw new Error(d.error||('HTTP '+r.status));
+    el.innerHTML=`<div class="alert alert-success">${decision==='approve'?`✓ ${so} approved — it joins the next DSV pickup.`:`✗ ${so} sent back to Deco Coat${d.mailId?' (e-mail sent)':''}${d.backToPainting?', board set to In painting':''}.`}${d.mailError?' E-mail problem: '+phEsc(d.mailError):''}${d.vvError?' Board problem: '+phEsc(d.vvError):''}</div>`;
+    await loadPhotos(true);
+  }catch(e){ el.innerHTML=`<div class="alert alert-danger">Could not save: ${phEsc(e.message||e)}</div>`; }
+}
+setTimeout(()=>{ loadPhotos(true); }, 1500);
+setInterval(()=>{ if(document.visibilityState==='visible') loadPhotos(true); }, 120000);
 
 // ─── SETTINGS ────────────────────────────────────────────
 function saveSettings() {
